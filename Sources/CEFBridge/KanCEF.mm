@@ -34,6 +34,11 @@
 - (void)updateTitle:(NSString *)title;
 - (void)updateLoading:(BOOL)loading back:(BOOL)back forward:(BOOL)forward;
 - (void)devToolsResult:(int)messageId success:(BOOL)success json:(NSString *)json;
+- (void)faviconURLsChanged:(NSArray<NSString *> *)urls;
+- (void)renderProcessTerminated:(NSString *)reason;
+- (void)becameUnresponsive:(CefRefPtr<CefUnresponsiveProcessCallback>)callback;
+- (void)becameResponsive;
+- (void)faviconDownloaded:(nullable NSImage *)image fromURL:(NSString *)url;
 @end
 
 namespace {
@@ -44,6 +49,22 @@ bool g_inWork = false;
 
 NSString *ToNS(const CefString &s) {
   return [NSString stringWithUTF8String:s.ToString().c_str()] ?: @"";
+}
+
+NSString *ErrorJSON(NSString *message) {
+  NSData *data = [NSJSONSerialization dataWithJSONObject:@{@"message" : message} options:0 error:nil];
+  return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+}
+
+NSString *TerminationReason(cef_termination_status_t status) {
+  switch (status) {
+    case TS_PROCESS_CRASHED: return @"crashed";
+    case TS_PROCESS_WAS_KILLED: return @"killed";
+    case TS_PROCESS_OOM: return @"oom";
+    case TS_LAUNCH_FAILED: return @"launch-failed";
+    case TS_INTEGRITY_FAILURE: return @"integrity-failure";
+    default: return @"abnormal";
+  }
 }
 
 void DoWork() {
@@ -76,17 +97,43 @@ class KanApp : public CefApp, public CefBrowserProcessHandler {
 class KanClient : public CefClient,
                   public CefLifeSpanHandler,
                   public CefDisplayHandler,
-                  public CefLoadHandler {
+                  public CefLoadHandler,
+                  public CefRequestHandler {
  public:
   explicit KanClient(KanBrowser *owner) : owner_(owner) {}
 
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
   CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+  CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+
+  // Renderer process lifecycle. Chromium already isolates tabs in separate
+  // processes; deciding what the user and agents see afterwards is up to Kan.
+  void OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser, TerminationStatus status,
+                                 int error_code, const CefString &error_string) override {
+    [owner_ renderProcessTerminated:TerminationReason(status)];
+  }
+  bool OnRenderProcessUnresponsive(CefRefPtr<CefBrowser> browser,
+                                   CefRefPtr<CefUnresponsiveProcessCallback> callback) override {
+    // Keep waiting until the user or an agent chooses Wait or End Page.
+    [owner_ becameUnresponsive:callback];
+    return true;
+  }
+  void OnRenderProcessResponsive(CefRefPtr<CefBrowser> browser) override {
+    [owner_ becameResponsive];
+  }
 
   void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
     g_live++;
     [owner_ didCreate:browser];
+  }
+  // CEF's default (false) sends performClose: to the top-level NSWindow, which
+  // assumes one browser per window. Kan hosts many tabs in one window, so the
+  // close is completed by tearing down only this browser's view.
+  bool DoClose(CefRefPtr<CefBrowser> browser) override {
+    NSView *view = (__bridge NSView *)browser->GetHost()->GetWindowHandle();
+    dispatch_async(dispatch_get_main_queue(), ^{ [view removeFromSuperview]; });
+    return true;
   }
   void OnBeforeClose(CefRefPtr<CefBrowser> browser) override {
     g_live--;
@@ -109,6 +156,12 @@ class KanClient : public CefClient,
   void OnAddressChange(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                        const CefString &url) override {
     if (frame->IsMain()) [owner_ updateURL:ToNS(url)];
+  }
+  void OnFaviconURLChange(CefRefPtr<CefBrowser> browser,
+                          const std::vector<CefString> &icon_urls) override {
+    NSMutableArray<NSString *> *urls = [NSMutableArray array];
+    for (const auto &u : icon_urls) [urls addObject:ToNS(u)];
+    [owner_ faviconURLsChanged:urls];
   }
   void OnTitleChange(CefRefPtr<CefBrowser> browser, const CefString &title) override {
     [owner_ updateTitle:ToNS(title)];
@@ -138,6 +191,30 @@ class KanDevToolsObserver : public CefDevToolsMessageObserver {
  private:
   __weak KanBrowser *owner_;
   IMPLEMENT_REFCOUNTING(KanDevToolsObserver);
+};
+
+class KanFaviconCallback : public CefDownloadImageCallback {
+ public:
+  explicit KanFaviconCallback(KanBrowser *owner) : owner_(owner) {}
+  void OnDownloadImageFinished(const CefString &image_url, int http_status_code,
+                               CefRefPtr<CefImage> image) override {
+    NSImage *result = nil;
+    if (image && !image->IsEmpty()) {
+      int w = 0, h = 0;
+      CefRefPtr<CefBinaryValue> png = image->GetAsPNG(2.0f, true, w, h);
+      if (png && png->GetSize() > 0) {
+        NSMutableData *data = [NSMutableData dataWithLength:png->GetSize()];
+        png->GetData(data.mutableBytes, data.length, 0);
+        result = [[NSImage alloc] initWithData:data];
+        result.size = NSMakeSize(16, 16);
+      }
+    }
+    [owner_ faviconDownloaded:result fromURL:ToNS(image_url)];
+  }
+
+ private:
+  __weak KanBrowser *owner_;
+  IMPLEMENT_REFCOUNTING(KanFaviconCallback);
 };
 
 }  // namespace
@@ -199,6 +276,8 @@ class KanDevToolsObserver : public CefDevToolsMessageObserver {
   int nextMessageId_;
   NSMutableDictionary<NSNumber *, KanDevToolsCompletion> *pending_;
   NSMutableArray *queued_;  // devtools calls issued before the browser existed
+  NSString *_faviconURL;
+  CefRefPtr<CefUnresponsiveProcessCallback> unresponsive_;
 }
 
 - (instancetype)initWithParent:(NSView *)parent url:(NSString *)url {
@@ -252,7 +331,78 @@ class KanDevToolsObserver : public CefDevToolsMessageObserver {
   [pending_ removeAllObjects];
 }
 
+- (void)setPageState:(KanPageState)state reason:(NSString *)reason {
+  if (_pageState == state && [reason isEqualToString:_crashReason ?: @""]) return;
+  _pageState = state;
+  _crashReason = [reason copy];
+  if ([self.delegate respondsToSelector:@selector(browserDidChangePageState:)])
+    [self.delegate browserDidChangePageState:self];
+}
+
+- (void)renderProcessTerminated:(NSString *)reason {
+  unresponsive_ = nullptr;
+  [self setPageState:KanPageStateCrashed reason:reason];
+  // Nothing will ever answer calls that were waiting on the dead renderer.
+  NSDictionary<NSNumber *, KanDevToolsCompletion> *pending = [pending_ copy];
+  [pending_ removeAllObjects];
+  for (KanDevToolsCompletion completion in pending.allValues) completion(NO, [self crashedError]);
+}
+
+- (void)becameUnresponsive:(CefRefPtr<CefUnresponsiveProcessCallback>)callback {
+  unresponsive_ = callback;
+  [self setPageState:KanPageStateUnresponsive reason:nil];
+}
+
+- (void)becameResponsive {
+  unresponsive_ = nullptr;
+  if (_pageState == KanPageStateUnresponsive) [self setPageState:KanPageStateOK reason:nil];
+}
+
+- (NSString *)crashedError {
+  return ErrorJSON([NSString stringWithFormat:@"tab crashed (%@); reload to recover", _crashReason ?: @"abnormal"]);
+}
+
+- (BOOL)terminateUnresponsive {
+  if (!unresponsive_) return NO;
+  CefRefPtr<CefUnresponsiveProcessCallback> callback = unresponsive_;
+  unresponsive_ = nullptr;
+  callback->Terminate();
+  return YES;
+}
+
+- (void)keepWaiting {
+  if (!unresponsive_) return;
+  CefRefPtr<CefUnresponsiveProcessCallback> callback = unresponsive_;
+  unresponsive_ = nullptr;
+  callback->Wait();
+  [self setPageState:KanPageStateOK reason:nil];
+}
+
+- (void)faviconURLsChanged:(NSArray<NSString *> *)urls {
+  _faviconURL = urls.firstObject;
+  if (!_faviconURL || !browser_) {
+    [self faviconDownloaded:nil fromURL:@""];
+    return;
+  }
+  browser_->GetHost()->DownloadImage(_faviconURL.UTF8String, true, 32, false,
+                                     new KanFaviconCallback(self));
+}
+
+- (void)faviconDownloaded:(NSImage *)image fromURL:(NSString *)url {
+  if (image && ![url isEqualToString:_faviconURL ?: @""]) return;  // stale download
+  _favicon = image;
+  if ([self.delegate respondsToSelector:@selector(browser:didChangeFavicon:)])
+    [self.delegate browser:self didChangeFavicon:image];
+}
+
 - (void)updateURL:(NSString *)url {
+  // Drop the old site's icon when the host changes; the new page reports its own.
+  if (![[NSURL URLWithString:url].host ?: @"" isEqualToString:[NSURL URLWithString:_url].host ?: @""] && _favicon) {
+    _favicon = nil;
+    _faviconURL = nil;
+    if ([self.delegate respondsToSelector:@selector(browser:didChangeFavicon:)])
+      [self.delegate browser:self didChangeFavicon:nil];
+  }
   _url = [url copy];
   [self.delegate browserDidChangeState:self];
 }
@@ -263,6 +413,7 @@ class KanDevToolsObserver : public CefDevToolsMessageObserver {
 }
 
 - (void)updateLoading:(BOOL)loading back:(BOOL)back forward:(BOOL)forward {
+  if (loading && _pageState == KanPageStateCrashed) [self setPageState:KanPageStateOK reason:nil];
   _loading = loading;
   _canGoBack = back;
   _canGoForward = forward;
@@ -315,12 +466,17 @@ class KanDevToolsObserver : public CefDevToolsMessageObserver {
 
 - (void)devToolsMethod:(NSString *)method
                 params:(NSString *)paramsJSON
+               timeout:(NSTimeInterval)timeout
             completion:(KanDevToolsCompletion)completion {
   if (!browser_) {
     __weak KanBrowser *weakSelf = self;
     [queued_ addObject:^{
-      [weakSelf devToolsMethod:method params:paramsJSON completion:completion];
+      [weakSelf devToolsMethod:method params:paramsJSON timeout:timeout completion:completion];
     }];
+    return;
+  }
+  if (_pageState == KanPageStateCrashed) {
+    completion(NO, [self crashedError]);
     return;
   }
   id params = @{};
@@ -340,8 +496,20 @@ class KanDevToolsObserver : public CefDevToolsMessageObserver {
   pending_[@(messageId)] = completion;
   if (!browser_->GetHost()->SendDevToolsMessage(message.bytes, message.length)) {
     [pending_ removeObjectForKey:@(messageId)];
-    completion(NO, @"{\"message\":\"devtools message rejected\"}");
+    completion(NO, ErrorJSON(@"devtools message rejected"));
+    return;
   }
+  __weak KanBrowser *weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    [weakSelf devToolsTimedOut:messageId after:timeout];
+  });
+}
+
+- (void)devToolsTimedOut:(int)messageId after:(NSTimeInterval)timeout {
+  KanDevToolsCompletion completion = pending_[@(messageId)];
+  if (!completion) return;
+  [pending_ removeObjectForKey:@(messageId)];
+  completion(NO, ErrorJSON([NSString stringWithFormat:@"timed out after %gs", timeout]));
 }
 
 - (void)devToolsResult:(int)messageId success:(BOOL)success json:(NSString *)json {

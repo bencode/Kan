@@ -9,7 +9,8 @@ let usage = """
   kan activate <tab>                show a tab to the user
   kan close <tab>                   close a tab
   kan goto <url> [--tab N]          navigate a tab (default: active)
-  kan back | forward | reload [--tab N]
+  kan back | forward | reload [--tab N]   (reload also recovers a crashed tab)
+  kan kill [--tab N]                end an unresponsive page
   kan text [--tab N]                visible text of a page
   kan eval <js> [--tab N]           evaluate JS, print the JSON result
   kan shot <file.png> [--tab N]     screenshot a page viewport
@@ -17,6 +18,8 @@ let usage = """
   kan cdp <Method> [json] [--tab N] raw DevTools Protocol call
   kan call <method> [json]          raw Kan RPC call
   kan info                          version, CDP port, all RPC methods
+
+  --timeout S   give up on a page call after S seconds (default 30)
 
   Output is JSON. Exit code 1 on error. Socket: $KAN_SOCKET or
   ~/Library/Application Support/Kan/kan.sock
@@ -68,6 +71,11 @@ if let i = args.firstIndex(of: "--tab") {
   params["tab"] = n
   args.removeSubrange(i...i + 1)
 }
+if let i = args.firstIndex(of: "--timeout") {
+  guard i + 1 < args.count, let seconds = Double(args[i + 1]), seconds > 0 else { fail("--timeout needs seconds") }
+  params["timeout"] = Int(seconds * 1000)
+  args.removeSubrange(i...i + 1)
+}
 if let i = args.firstIndex(of: "--background") {
   params["background"] = true
   args.remove(at: i)
@@ -92,6 +100,7 @@ case "goto": params["url"] = arg(1, "url"); printJSON(call("page.navigate", para
 case "back": printJSON(call("page.back", params))
 case "forward": printJSON(call("page.forward", params))
 case "reload": printJSON(call("page.reload", params))
+case "kill": printJSON(call("page.terminate", params))
 case "text":
   let result = call("page.text", params) as? [String: Any] ?? [:]
   print("# \(result["title"] ?? "")\n\(result["url"] ?? "")\n")

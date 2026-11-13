@@ -11,8 +11,14 @@ final class Tab {
     self.browser = browser
   }
   var displayTitle: String {
-    if !browser.title.isEmpty { return browser.title }
-    return browser.url.isEmpty ? "New Tab" : browser.url
+    if !browser.title.isEmpty, browser.title != browser.url { return browser.title }
+    if browser.url.isEmpty || browser.url == "about:blank" { return "New Tab" }
+    return browser.url
+  }
+
+  var model: TabItemModel {
+    TabItemModel(id: id, title: displayTitle, url: browser.url, favicon: browser.favicon,
+                 loading: browser.loading && browser.url != "about:blank", state: browser.pageState)
   }
 }
 
@@ -43,33 +49,40 @@ enum AddressInput {
   }
 }
 
-final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTextFieldDelegate,
-  NSSplitViewDelegate, KanBrowserDelegate {
+/// The browser window: tab strip in the title bar, toolbar, and the page area.
+/// Each tab is a CEF browser view stacked inside `content`; only the active one
+/// is visible. The agent panel is not part of the first phase.
+final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBrowserDelegate {
   private(set) var tabs: [Tab] = []
   private(set) var activeIndex = -1
   var activeTab: Tab? { tabs.indices.contains(activeIndex) ? tabs[activeIndex] : nil }
+  private var closedURLs: [String] = []
 
-  private let tabStrip = NSStackView()
-  private let backButton = NSButton()
-  private let forwardButton = NSButton()
-  private let reloadButton = NSButton()
-  private let address = NSTextField()
-  private let split = NSSplitView()
+  private let strip = TabStripView()
+  private let toolbar = FillView()
   private let content = NSView()
-  private let sidebar = NSView()
-  private var sidebarWidth: CGFloat = 360
+  private lazy var backButton = IconButton(symbol: "chevron.left", label: "Back", target: self, action: #selector(goBack(_:)))
+  private lazy var forwardButton = IconButton(symbol: "chevron.right", label: "Forward", target: self, action: #selector(goForward(_:)))
+  private lazy var reloadButton = IconButton(symbol: "arrow.clockwise", label: "Reload", target: self, action: #selector(reload(_:)))
+  private let address = AddressBar()
+  private let crashedView = CrashedView()
+  private let unresponsiveBar = UnresponsiveBar()
 
   init() {
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
-                          styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                          styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
+    window.titlebarAppearsTransparent = true
+    window.titleVisibility = .hidden
+    window.backgroundColor = Theme.chrome
     window.title = "Kan"
+    window.minSize = NSSize(width: 560, height: 360)
     window.setFrameAutosaveName("KanMainWindow")
-    window.minSize = NSSize(width: 640, height: 400)
     super.init(window: window)
     window.delegate = self
     buildLayout(in: window.contentView!)
     if window.frame.origin == .zero { window.center() }
+    alignTrafficLights()
   }
 
   required init?(coder: NSCoder) { fatalError() }
@@ -77,101 +90,102 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
   // MARK: Layout
 
   private func buildLayout(in root: NSView) {
-    tabStrip.orientation = .horizontal
-    tabStrip.spacing = 2
-    tabStrip.distribution = .fillEqually
-    tabStrip.edgeInsets = NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
+    strip.onSelect = { [weak self] id in self?.select(id: id) }
+    strip.onClose = { [weak self] id in if let tab = self?.tab(id: id) { self?.close(tab: tab) } }
+    strip.onMove = { [weak self] id, index in self?.move(id: id, to: index) }
+    strip.onNewTab = { [weak self] in self?.newTab(nil) }
 
-    let newTab = NSButton(image: NSImage(systemSymbolName: "plus", accessibilityDescription: "New Tab")!,
-                          target: self, action: #selector(newTab(_:)))
-    newTab.isBordered = false
+    toolbar.fill = Theme.page
+    let line = FillView()
+    line.fill = Theme.line
 
-    for (button, symbol, label, action) in [
-      (backButton, "chevron.left", "Back", #selector(goBack(_:))),
-      (forwardButton, "chevron.right", "Forward", #selector(goForward(_:))),
-      (reloadButton, "arrow.clockwise", "Reload", #selector(reload(_:))),
-    ] {
-      button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
-      button.isBordered = false
-      button.target = self
-      button.action = action
-      button.toolTip = label
+    address.onSubmit = { [weak self] text in self?.navigate(text) }
+    address.onCancel = { [weak self] in self?.activeTab?.browser.focus() }
+
+    crashedView.onReload = { [weak self] in self?.activeTab?.browser.reload() }
+    unresponsiveBar.onWait = { [weak self] in if let tab = self?.activeTab { self?.waitForPage(tab) } }
+    unresponsiveBar.onEnd = { [weak self] in if let tab = self?.activeTab { _ = self?.terminatePage(tab) } }
+    crashedView.isHidden = true
+    unresponsiveBar.isHidden = true
+
+    let buttons = NSStackView(views: [backButton, forwardButton, reloadButton])
+    buttons.spacing = 2
+    for view in [strip, toolbar, line, content, buttons, address, crashedView, unresponsiveBar] as [NSView] {
+      view.translatesAutoresizingMaskIntoConstraints = false
     }
-    let sidebarButton = NSButton(
-      image: NSImage(systemSymbolName: "sidebar.right", accessibilityDescription: "Agent Panel")!,
-      target: self, action: #selector(toggleSidebar(_:)))
-    sidebarButton.isBordered = false
+    root.addSubview(strip)
+    root.addSubview(toolbar)
+    root.addSubview(line)
+    root.addSubview(content)
+    // Page status overlays sit above the CEF views and follow the active tab.
+    root.addSubview(crashedView)
+    root.addSubview(unresponsiveBar)
+    toolbar.addSubview(buttons)
+    toolbar.addSubview(address)
 
-    address.placeholderString = "Search or enter address"
-    address.delegate = self
-    address.target = self
-    address.action = #selector(addressSubmitted(_:))
-    address.lineBreakMode = .byTruncatingTail
-    address.cell?.isScrollable = true
-    address.cell?.wraps = false
-
-    let tabRow = NSStackView(views: [tabStrip, newTab])
-    tabRow.orientation = .horizontal
-    tabRow.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 8)
-    let toolbar = NSStackView(views: [backButton, forwardButton, reloadButton, address, sidebarButton])
-    toolbar.orientation = .horizontal
-    toolbar.spacing = 8
-    toolbar.edgeInsets = NSEdgeInsets(top: 4, left: 10, bottom: 6, right: 10)
-
-    split.isVertical = true
-    split.dividerStyle = .thin
-    split.delegate = self
-    split.autosaveName = "KanSidebarSplit"
-    content.wantsLayer = true
-    sidebar.wantsLayer = true
-    sidebar.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-    let placeholder = NSTextField(labelWithString: "Agent panel")
-    placeholder.textColor = .secondaryLabelColor
-    placeholder.translatesAutoresizingMaskIntoConstraints = false
-    sidebar.addSubview(placeholder)
     NSLayoutConstraint.activate([
-      placeholder.centerXAnchor.constraint(equalTo: sidebar.centerXAnchor),
-      placeholder.centerYAnchor.constraint(equalTo: sidebar.centerYAnchor),
-    ])
-    split.addArrangedSubview(content)
-    split.addArrangedSubview(sidebar)
-    split.setHoldingPriority(.defaultLow, forSubviewAt: 0)
-    split.setHoldingPriority(.defaultHigh, forSubviewAt: 1)
+      strip.topAnchor.constraint(equalTo: root.topAnchor),
+      strip.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+      strip.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+      strip.heightAnchor.constraint(equalToConstant: TabStripView.height),
 
-    let column = NSStackView(views: [tabRow, toolbar, split])
-    column.orientation = .vertical
-    column.spacing = 0
-    column.alignment = .leading
-    column.translatesAutoresizingMaskIntoConstraints = false
-    root.addSubview(column)
-    for view in [tabRow, toolbar, split] {
-      view.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
-    }
-    NSLayoutConstraint.activate([
-      column.topAnchor.constraint(equalTo: root.topAnchor),
-      column.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-      column.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-      column.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-      tabRow.heightAnchor.constraint(equalToConstant: 34),
-      address.heightAnchor.constraint(equalToConstant: 26),
+      toolbar.topAnchor.constraint(equalTo: strip.bottomAnchor),
+      toolbar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+      toolbar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+      toolbar.heightAnchor.constraint(equalToConstant: 42),
+
+      buttons.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor, constant: 10),
+      buttons.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
+      address.leadingAnchor.constraint(equalTo: buttons.trailingAnchor, constant: 8),
+      address.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor, constant: -12),
+      address.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
+      address.heightAnchor.constraint(equalToConstant: 30),
+
+      line.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
+      line.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+      line.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+      line.heightAnchor.constraint(equalToConstant: 1),
+
+      content.topAnchor.constraint(equalTo: line.bottomAnchor),
+      content.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+      content.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+      content.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+
+      crashedView.topAnchor.constraint(equalTo: content.topAnchor),
+      crashedView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+      crashedView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+      crashedView.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+
+      unresponsiveBar.topAnchor.constraint(equalTo: content.topAnchor),
+      unresponsiveBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+      unresponsiveBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+      unresponsiveBar.heightAnchor.constraint(equalToConstant: UnresponsiveBar.height),
     ])
     root.layoutSubtreeIfNeeded()
-    if split.subviews.count == 2, sidebar.frame.width < 1 || sidebar.frame.width == split.bounds.width / 2 {
-      split.setPosition(split.bounds.width - sidebarWidth, ofDividerAt: 0)
+  }
+
+  /// Center the traffic lights on the tab row. AppKit re-lays out the title
+  /// bar on resize and fullscreen changes, so this runs again from those hooks.
+  private func alignTrafficLights() {
+    guard let window else { return }
+    let targetCenterFromTop: CGFloat = TabStripView.height - 15  // middle of a 30pt tab
+    for (i, kind) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
+      guard let button = window.standardWindowButton(kind), let bar = button.superview else { continue }
+      let h = button.frame.height
+      let fromTop = targetCenterFromTop - h / 2
+      let y = bar.isFlipped ? fromTop : bar.bounds.height - fromTop - h
+      button.setFrameOrigin(NSPoint(x: 14 + CGFloat(i) * (h + 6), y: y))
     }
   }
 
-  func splitView(_ splitView: NSSplitView, canCollapseSubview subview: NSView) -> Bool { subview === sidebar }
-
-  func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposed: CGFloat, ofSubviewAt index: Int) -> CGFloat {
-    max(proposed, 320)
+  func windowDidResize(_ notification: Notification) { alignTrafficLights() }
+  func windowDidBecomeKey(_ notification: Notification) { alignTrafficLights() }
+  func windowDidResignKey(_ notification: Notification) { alignTrafficLights() }
+  func windowWillEnterFullScreen(_ notification: Notification) { strip.leadingInset = 10 }
+  func windowDidExitFullScreen(_ notification: Notification) {
+    strip.leadingInset = 84
+    alignTrafficLights()
   }
-
-  func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposed: CGFloat, ofSubviewAt index: Int) -> CGFloat {
-    min(proposed, splitView.bounds.width - 240)
-  }
-
-  func splitView(_ splitView: NSSplitView, shouldHideDividerAt dividerIndex: Int) -> Bool { false }
 
   // MARK: Tabs
 
@@ -187,7 +201,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     if foreground || activeTab == nil {
       select(index: insertAt)
     } else {
-      rebuildTabStrip()
+      syncStrip()
     }
     return tab
   }
@@ -196,23 +210,34 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
     guard tabs.indices.contains(index) else { return }
     activeIndex = index
     for (i, tab) in tabs.enumerated() { tab.browser.setHidden(i != index) }
-    rebuildTabStrip()
+    syncStrip()
     updateToolbar()
-    tabs[index].browser.focus()
+    updatePageStatus()
+    let tab = tabs[index]
+    if tab.browser.url == "about:blank" || tab.browser.url.isEmpty {
+      address.focus()
+    } else {
+      tab.browser.focus()
+    }
+  }
+
+  func select(id: Int) {
+    if let index = tabs.firstIndex(where: { $0.id == id }), index != activeIndex { select(index: index) }
   }
 
   func close(tab: Tab) {
     guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
+    if tab.browser.url != "about:blank" { closedURLs.append(tab.browser.url) }
     tab.browser.close()
     tabs.remove(at: index)
     if tabs.isEmpty {
       activeIndex = -1
+      syncStrip()
+      saveSession()
       window?.close()
       return
     }
-    if index < activeIndex || activeIndex >= tabs.count {
-      activeIndex -= 1
-    }
+    if index < activeIndex || activeIndex >= tabs.count { activeIndex -= 1 }
     select(index: max(0, min(activeIndex, tabs.count - 1)))
   }
 
@@ -222,43 +247,74 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
   func tab(id: Int) -> Tab? { tabs.first { $0.id == id } }
 
-  private func rebuildTabStrip() {
-    tabStrip.arrangedSubviews.forEach { $0.removeFromSuperview() }
-    for (i, tab) in tabs.enumerated() {
-      let button = NSButton(title: tab.displayTitle, target: self, action: #selector(tabClicked(_:)))
-      button.bezelStyle = .recessed
-      button.setButtonType(.pushOnPushOff)
-      button.state = i == activeIndex ? .on : .off
-      button.tag = i
-      button.lineBreakMode = .byTruncatingTail
-      button.toolTip = tab.browser.url
-      button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-      button.widthAnchor.constraint(lessThanOrEqualToConstant: 220).isActive = true
-      tabStrip.addArrangedSubview(button)
-    }
+  private func move(id: Int, to index: Int) {
+    guard let from = tabs.firstIndex(where: { $0.id == id }) else { return }
+    let active = activeTab
+    let tab = tabs.remove(at: from)
+    tabs.insert(tab, at: index)
+    activeIndex = active.flatMap { a in tabs.firstIndex { $0 === a } } ?? activeIndex
+    saveSession()
+  }
+
+  private func syncStrip() {
+    strip.setTabs(tabs.map(\.model), activeId: activeTab?.id)
+    saveSession()
   }
 
   private func updateToolbar() {
     guard let browser = activeTab?.browser else { return }
     backButton.isEnabled = browser.canGoBack
     forwardButton.isEnabled = browser.canGoForward
-    reloadButton.image = NSImage(systemSymbolName: browser.loading ? "xmark" : "arrow.clockwise",
-                                 accessibilityDescription: browser.loading ? "Stop" : "Reload")
-    if window?.firstResponder !== address.currentEditor() {
-      address.stringValue = browser.url == "about:blank" ? "" : browser.url
-    }
+    reloadButton.setSymbol(browser.loading ? "xmark" : "arrow.clockwise", label: browser.loading ? "Stop" : "Reload")
+    address.show(url: browser.url)
     window?.title = activeTab?.displayTitle ?? "Kan"
+  }
+
+  // MARK: Session
+
+  var session: SessionStore.Session {
+    SessionStore.Session(urls: tabs.map(\.browser.url).filter { !$0.isEmpty }, active: max(activeIndex, 0))
+  }
+
+  private func saveSession() { SessionStore.save(session) }
+
+  func restore(_ session: SessionStore.Session) {
+    for url in session.urls { openTab(url: url, foreground: false) }
+    select(index: min(session.active, tabs.count - 1))
   }
 
   // MARK: KanBrowserDelegate
 
   func browserDidChangeState(_ browser: KanBrowser) {
-    guard let index = tabs.firstIndex(where: { $0.browser === browser }) else { return }
-    if let button = tabStrip.arrangedSubviews[safe: index] as? NSButton {
-      button.title = tabs[index].displayTitle
-      button.toolTip = browser.url
-    }
-    if index == activeIndex { updateToolbar() }
+    guard let tab = tabs.first(where: { $0.browser === browser }) else { return }
+    strip.update(tab.model)
+    if tab === activeTab { updateToolbar() }
+    saveSession()
+  }
+
+  func browserDidChangePageState(_ browser: KanBrowser) {
+    guard let tab = tabs.first(where: { $0.browser === browser }) else { return }
+    strip.update(tab.model)
+    if tab === activeTab { updatePageStatus() }
+  }
+
+  private func updatePageStatus() {
+    let state = activeTab?.browser.pageState ?? .OK
+    crashedView.isHidden = state != .crashed
+    unresponsiveBar.isHidden = state != .unresponsive
+    if state == .crashed { crashedView.show(reason: activeTab?.browser.crashReason) }
+  }
+
+  /// End an unresponsive page. Shared by the End Page button and the
+  /// page.terminate command, so people and agents take the same path.
+  @discardableResult
+  func terminatePage(_ tab: Tab) -> Bool { tab.browser.terminateUnresponsive() }
+
+  func waitForPage(_ tab: Tab) { tab.browser.keepWaiting() }
+
+  func browser(_ browser: KanBrowser, didChangeFavicon favicon: NSImage?) {
+    guard let tab = tabs.first(where: { $0.browser === browser }) else { return }
+    strip.update(tab.model)
   }
 
   func browser(_ browser: KanBrowser, wantsNewTabWithURL url: String, foreground: Bool) {
@@ -268,10 +324,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
   // MARK: Actions
 
-  @objc func tabClicked(_ sender: NSButton) { select(index: sender.tag) }
-
-  @objc func addressSubmitted(_ sender: NSTextField) {
-    let url = AddressInput.resolve(sender.stringValue)
+  private func navigate(_ text: String) {
+    let url = AddressInput.resolve(text)
     if let tab = activeTab {
       tab.browser.loadURL(url)
       tab.browser.focus()
@@ -281,14 +335,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
   }
 
   @objc func newTab(_ sender: Any?) {
-    openTab(url: "about:blank", foreground: true)
-    focusAddress(nil)
+    openTab(url: "about:blank", foreground: true, after: activeTab)
   }
 
-  @objc func focusAddress(_ sender: Any?) {
-    window?.makeFirstResponder(address)
-    address.selectText(nil)
+  @objc func reopenClosedTab(_ sender: Any?) {
+    guard let url = closedURLs.popLast() else { return }
+    openTab(url: url, foreground: true, after: activeTab)
   }
+
+  @objc func focusAddress(_ sender: Any?) { address.focus() }
 
   @objc func closeTab(_ sender: Any?) {
     if let tab = activeTab { close(tab: tab) }
@@ -315,15 +370,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSTex
 
   @objc func selectNumberedTab(_ sender: NSMenuItem) {
     select(index: sender.tag == 9 ? tabs.count - 1 : sender.tag - 1)
-  }
-
-  @objc func toggleSidebar(_ sender: Any?) {
-    if split.isSubviewCollapsed(sidebar) {
-      split.setPosition(split.bounds.width - sidebarWidth, ofDividerAt: 0)
-    } else {
-      sidebarWidth = sidebar.frame.width
-      split.setPosition(split.bounds.width, ofDividerAt: 0)
-    }
   }
 }
 

@@ -9,10 +9,23 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class KanBrowser;
 
+typedef NS_ENUM(NSInteger, KanPageState) {
+  KanPageStateOK,
+  /// The renderer process died; see crashReason. Reloading recovers.
+  KanPageStateCrashed,
+  /// The renderer stopped handling input for 15 s. Wait or terminate.
+  KanPageStateUnresponsive,
+};
+
 @protocol KanBrowserDelegate <NSObject>
 - (void)browserDidChangeState:(KanBrowser *)browser;
 /// A page asked for a new tab or window (target=_blank, window.open, cmd+click).
 - (void)browser:(KanBrowser *)browser wantsNewTabWithURL:(NSString *)url foreground:(BOOL)foreground;
+@optional
+/// The page's favicon was downloaded (nil when the page has none).
+- (void)browser:(KanBrowser *)browser didChangeFavicon:(nullable NSImage *)favicon;
+/// pageState changed (crashed, unresponsive, or recovered).
+- (void)browserDidChangePageState:(KanBrowser *)browser;
 @end
 
 @interface KanCEF : NSObject
@@ -32,6 +45,10 @@ typedef void (^KanDevToolsCompletion)(BOOL success, NSString *json);
 @property(nonatomic, readonly) BOOL loading;
 @property(nonatomic, readonly) BOOL canGoBack;
 @property(nonatomic, readonly) BOOL canGoForward;
+@property(nonatomic, readonly, nullable) NSImage *favicon;
+@property(nonatomic, readonly) KanPageState pageState;
+/// crashed | killed | oom | launch-failed | integrity-failure | abnormal
+@property(nonatomic, readonly, copy, nullable) NSString *crashReason;
 
 - (instancetype)initWithParent:(NSView *)parent url:(NSString *)url;
 - (void)setHidden:(BOOL)hidden;
@@ -44,11 +61,19 @@ typedef void (^KanDevToolsCompletion)(BOOL success, NSString *json);
 - (void)showDevTools;
 - (void)close;
 
+/// For an unresponsive page: end its renderer process (the tab becomes
+/// crashed with reason "killed"). Returns NO if the page is not unresponsive.
+- (BOOL)terminateUnresponsive;
+/// For an unresponsive page: keep waiting and restart the 15 s hang timer.
+- (void)keepWaiting;
+
 /// Run a Chrome DevTools Protocol method on this tab. `paramsJSON` is a JSON
 /// object or nil. Completion receives the CDP `result` (or `error`) object as
-/// JSON, on the main thread.
+/// JSON, on the main thread. It always runs exactly once: on the result, after
+/// `timeout` seconds, or as soon as the tab's renderer process dies.
 - (void)devToolsMethod:(NSString *)method
                 params:(nullable NSString *)paramsJSON
+               timeout:(NSTimeInterval)timeout
             completion:(KanDevToolsCompletion)completion;
 @end
 

@@ -9,11 +9,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     window = BrowserWindowController()
     NSApp.mainMenu = buildMenu()
     let urls = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }
-    if urls.isEmpty {
-      window.openTab(url: "https://www.google.com", foreground: true)
-    } else {
+    if !urls.isEmpty {
       urls.forEach { window.openTab(url: AddressInput.resolve($0), foreground: false) }
       window.select(index: 0)
+    } else if let session = SessionStore.load() {
+      window.restore(session)
+    } else {
+      window.openTab(url: "about:blank", foreground: true)
     }
     window.showWindow(nil)
     NSApp.activate(ignoringOtherApps: true)
@@ -29,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     server?.stop()
+    SessionStore.saveNow(window.session)
     window.closeAll()
     KanCEF.shutdown()
     return .terminateNow
@@ -58,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ])
     submenu("File", [
       item("New Tab", #selector(BrowserWindowController.newTab(_:)), "t", target: w),
+      item("Reopen Closed Tab", #selector(BrowserWindowController.reopenClosedTab(_:)), "t", [.command, .shift], target: w),
       item("Open Location…", #selector(BrowserWindowController.focusAddress(_:)), "l", target: w),
       item("Close Tab", #selector(BrowserWindowController.closeTab(_:)), "w", target: w),
     ])
@@ -72,7 +76,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ])
     submenu("View", [
       item("Reload", #selector(BrowserWindowController.reload(_:)), "r", target: w),
-      item("Toggle Agent Panel", #selector(BrowserWindowController.toggleSidebar(_:)), "\\", target: w),
       item("Developer Tools", #selector(BrowserWindowController.showDevTools(_:)), "i", [.command, .option], target: w),
     ])
     submenu("History", [

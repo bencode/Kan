@@ -5,6 +5,11 @@ import CEFBridge
 /// future MCP or panel bridge, are thin clients of these methods.
 final class Commands {
   let window: BrowserWindowController
+  static let defaultTimeout: TimeInterval = 30
+  /// Timeout for CDP calls made while handling the current request. Requests are
+  /// handled one at a time on the main thread and CDP calls are issued
+  /// synchronously inside handle(), so a per-request value is safe here.
+  private var timeout = Commands.defaultTimeout
 
   init(window: BrowserWindowController) { self.window = window }
 
@@ -17,7 +22,8 @@ final class Commands {
     "page.navigate": "{tab?, url}",
     "page.back": "{tab?}",
     "page.forward": "{tab?}",
-    "page.reload": "{tab?}",
+    "page.reload": "{tab?} — also recovers a crashed tab",
+    "page.terminate": "{tab?} → end an unresponsive page (it becomes crashed; reload to recover)",
     "page.text": "{tab?} → url, title, visible text",
     "page.eval": "{tab?, expression} → JSON value (promises awaited)",
     "page.screenshot": "{tab?, path} → PNG of the page viewport (works for background tabs)",
@@ -26,6 +32,7 @@ final class Commands {
   ]
 
   func handle(method: String, params: [String: Any], reply: @escaping Reply) {
+    timeout = (params["timeout"] as? NSNumber).map { max(0.1, $0.doubleValue / 1000) } ?? Commands.defaultTimeout
     do {
       switch method {
       case "app.info":
@@ -58,6 +65,12 @@ final class Commands {
         let tab = try target(params); tab.browser.goForward(); reply(.success(describe(tab)))
       case "page.reload":
         let tab = try target(params); tab.browser.reload(); reply(.success(describe(tab)))
+      case "page.terminate":
+        let tab = try target(params)
+        guard window.terminatePage(tab) else {
+          throw RPCError("tab \(tab.id) is not unresponsive (state: \(Commands.stateName(tab)))")
+        }
+        reply(.success(describe(tab)))
       case "page.text":
         let tab = try target(params)
         evaluate(tab, "document.body ? document.body.innerText : ''") { result in
@@ -106,14 +119,25 @@ final class Commands {
     }
   }
 
+  static func stateName(_ tab: Tab) -> String {
+    switch tab.browser.pageState {
+    case .crashed: return "crashed"
+    case .unresponsive: return "unresponsive"
+    default: return "ok"
+    }
+  }
+
   private func describe(_ tab: Tab) -> [String: Any] {
-    [
+    var info: [String: Any] = [
       "id": tab.id,
       "url": tab.browser.url,
       "title": tab.browser.title,
       "loading": tab.browser.loading,
       "active": tab === window.activeTab,
     ]
+    info["state"] = Commands.stateName(tab)
+    if let reason = tab.browser.crashReason { info["crashReason"] = reason }
+    return info
   }
 
   private func string(_ params: [String: Any], _ key: String) throws -> String {
@@ -134,7 +158,7 @@ final class Commands {
 
   private func cdp(_ tab: Tab, _ method: String, _ params: [String: Any], reply: @escaping Reply) {
     let json = (try? JSONSerialization.data(withJSONObject: params)).flatMap { String(data: $0, encoding: .utf8) }
-    tab.browser.devToolsMethod(method, params: json) { success, result in
+    tab.browser.devToolsMethod(method, params: json, timeout: timeout) { success, result in
       let value = (try? JSONSerialization.jsonObject(with: Data(result.utf8), options: [.fragmentsAllowed])) ?? result
       if success {
         reply(.success(value))

@@ -10,7 +10,7 @@ Status: early prototype. Not ready for daily use.
 
 | Path | What |
 |---|---|
-| `Sources/KanApp` | AppKit shell: window, tab strip, address bar, agent panel, RPC server |
+| `Sources/KanApp` | AppKit shell: title-bar tab strip, address bar, session restore, crash handling, RPC server |
 | `Sources/CEFBridge` | Objective-C++ wrapper over the CEF C++ API, consumed from Swift |
 | `Sources/KanHelper` | CEF sub-process executable (GPU, renderer, plugin, alerts helpers) |
 | `Sources/KanRPC` | Socket path and wire format shared by the app and the CLI |
@@ -35,15 +35,18 @@ While Kan is running it listens on `~/Library/Application Support/Kan/kan.sock` 
 
 ```sh
 alias kan="$PWD/build/Kan.app/Contents/Resources/bin/kan"
-kan tabs                       # list tabs
+kan tabs                       # list tabs; each reports state: ok | crashed | unresponsive
 kan open https://example.com   # open a tab (--background to keep the current one)
 kan text --tab 2               # visible text of a page
 kan eval 'document.title'      # run JavaScript, print the JSON result
 kan shot page.png              # screenshot a page, background tabs included
 kan winshot window.png         # screenshot the whole window
 kan cdp Network.getCookies     # any Chrome DevTools Protocol method
+kan reload --tab 3             # also recovers a crashed tab
 kan info                       # every RPC method
 ```
+
+Page calls never hang: they fail when the tab's renderer process dies and time out after 30 s (`--timeout S` to change). Each tab runs in its own Chromium renderer process, so a crashed or stuck page does not affect other tabs or the shell.
 
 The protocol is one JSON object per line: `{"id":1,"method":"tabs.list","params":{}}`. Every feature is added to the RPC surface first; the CLI and any UI are clients of it.
 
