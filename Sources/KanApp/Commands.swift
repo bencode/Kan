@@ -154,9 +154,11 @@ final class Commands {
   }
 
   /// `tab` param, or the active tab when omitted (unless required).
+  /// An agent using a tab counts as activity, so it is not discarded mid-task.
   private func target(_ params: [String: Any], required: Bool = false) throws -> Tab {
     if let id = (params["tab"] as? NSNumber)?.intValue {
       guard let tab = window.tab(id: id) else { throw RPCError("no tab \(id)") }
+      tab.lastActive = Date()
       return tab
     }
     if required { throw RPCError("missing tab") }

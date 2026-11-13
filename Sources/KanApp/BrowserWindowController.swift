@@ -281,8 +281,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
   var session: SessionStore.Session {
     let kept = tabs.filter { !$0.browser.url.isEmpty }
+    let active = activeTab.flatMap { a in kept.firstIndex { $0 === a } } ?? 0
     return SessionStore.Session(urls: kept.map(\.browser.url), titles: kept.map(\.browser.title),
-                                active: max(activeIndex, 0))
+                                active: active)
   }
 
   private func saveSession() { SessionStore.save(session) }

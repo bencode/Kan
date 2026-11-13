@@ -274,10 +274,13 @@ class KanFaviconCallback : public CefDownloadImageCallback {
   BOOL hidden_;
   BOOL creating_;    // CreateBrowser called, OnAfterCreated not yet
   BOOL discarding_;  // CloseBrowser called by discard
+  BOOL closed_;      // close requested; never (re)create the browser
   NSString *pendingURL_;
   int nextMessageId_;
   NSMutableDictionary<NSNumber *, KanDevToolsCompletion> *pending_;
-  NSMutableArray *queued_;  // devtools calls issued before the browser existed
+  // DevTools calls made while the tab had no browser (deferred, discarded or
+  // still being created): {method, params, timeout, completion}.
+  NSMutableArray<NSDictionary *> *queued_;
   NSString *_faviconURL;
   CefRefPtr<CefUnresponsiveProcessCallback> unresponsive_;
 }
@@ -308,7 +311,7 @@ class KanFaviconCallback : public CefDownloadImageCallback {
 
 /// Create the CEF browser for the current URL if there is none yet.
 - (void)ensureLoaded {
-  if (browser_ || creating_) return;
+  if (browser_ || creating_ || closed_) return;
   creating_ = YES;
   discarding_ = NO;
   _loading = YES;
@@ -325,15 +328,29 @@ class KanFaviconCallback : public CefDownloadImageCallback {
   // wait for pages that never finish.
   __weak KanBrowser *weakSelf = self;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-    [weakSelf drainQueued];
+    KanBrowser *strongSelf = weakSelf;
+    if (!strongSelf) return;
+    if (strongSelf->browser_) [strongSelf drainQueued];
+    else [strongSelf failQueued:@"tab did not load within 15s"];
   });
 }
 
 - (void)drainQueued {
   if (!browser_ || queued_.count == 0) return;
-  NSArray *queued = [queued_ copy];
+  NSArray<NSDictionary *> *queued = [queued_ copy];
   [queued_ removeAllObjects];
-  for (dispatch_block_t call in queued) call();
+  for (NSDictionary *call in queued) {
+    [self devToolsMethod:call[@"method"]
+                  params:call[@"params"] == NSNull.null ? nil : call[@"params"]
+                 timeout:[call[@"timeout"] doubleValue]
+              completion:call[@"completion"]];
+  }
+}
+
+- (void)failQueued:(NSString *)message {
+  NSArray<NSDictionary *> *queued = [queued_ copy];
+  [queued_ removeAllObjects];
+  for (NSDictionary *call in queued) ((KanDevToolsCompletion)call[@"completion"])(NO, ErrorJSON(message));
 }
 
 - (BOOL)discard {
@@ -350,6 +367,10 @@ class KanFaviconCallback : public CefDownloadImageCallback {
 - (void)didCreate:(CefRefPtr<CefBrowser>)browser {
   browser_ = browser;
   creating_ = NO;
+  if (closed_) {  // the tab was closed while its browser was being created
+    browser->GetHost()->CloseBrowser(true);
+    return;
+  }
   _identifier = browser->GetIdentifier();
   devtoolsRegistration_ =
       browser->GetHost()->AddDevToolsMessageObserver(new KanDevToolsObserver(self));
@@ -440,7 +461,7 @@ class KanFaviconCallback : public CefDownloadImageCallback {
 }
 
 - (void)faviconDownloaded:(NSImage *)image fromURL:(NSString *)url {
-  if (image && ![url isEqualToString:_faviconURL ?: @""]) return;  // stale download
+  if (![url isEqualToString:_faviconURL ?: @""]) return;  // result for an earlier page
   _favicon = image;
   if ([self.delegate respondsToSelector:@selector(browser:didChangeFavicon:)])
     [self.delegate browser:self didChangeFavicon:image];
@@ -519,7 +540,10 @@ class KanFaviconCallback : public CefDownloadImageCallback {
 }
 
 - (void)close {
+  closed_ = YES;
+  [self failQueued:@"tab closed"];
   if (browser_) browser_->GetHost()->CloseBrowser(true);
+  // If the browser is still being created, didCreate closes it.
 }
 
 - (void)devToolsMethod:(NSString *)method
@@ -529,9 +553,15 @@ class KanFaviconCallback : public CefDownloadImageCallback {
   if (!browser_) {
     // Not loaded (deferred or discarded): load it in the background and run
     // the call once the page has loaded.
-    __weak KanBrowser *weakSelf = self;
-    [queued_ addObject:^{
-      [weakSelf devToolsMethod:method params:paramsJSON timeout:timeout completion:completion];
+    if (closed_) {
+      completion(NO, ErrorJSON(@"tab closed"));
+      return;
+    }
+    [queued_ addObject:@{
+      @"method" : method,
+      @"params" : paramsJSON ?: (id)NSNull.null,
+      @"timeout" : @(timeout),
+      @"completion" : [completion copy],
     }];
     if (!discarding_) [self ensureLoaded];
     return;
