@@ -5,6 +5,8 @@ final class Tab {
   private static var nextId = 1
   let id: Int
   let browser: KanBrowser
+  /// Last time the tab was shown; idle background tabs get discarded.
+  var lastActive = Date()
   init(browser: KanBrowser) {
     id = Tab.nextId
     Tab.nextId += 1
@@ -17,7 +19,8 @@ final class Tab {
   }
 
   var model: TabItemModel {
-    TabItemModel(id: id, title: displayTitle, url: browser.url, favicon: browser.favicon,
+    TabItemModel(id: id, title: displayTitle, url: browser.url,
+                 favicon: browser.favicon ?? (browser.loaded ? nil : FaviconCache.image(for: browser.url)),
                  loading: browser.loading && browser.url != "about:blank", state: browser.pageState)
   }
 }
@@ -190,15 +193,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   // MARK: Tabs
 
   @discardableResult
-  func openTab(url: String, foreground: Bool, after anchor: Tab? = nil) -> Tab {
-    let browser = KanBrowser(parent: content, url: url)
+  func openTab(url: String, foreground: Bool, after anchor: Tab? = nil,
+               title: String? = nil, deferred: Bool = false) -> Tab {
+    let browser = KanBrowser(parent: content, url: url, title: title, deferred: deferred)
     browser.delegate = self
     browser.setHidden(true)
     let tab = Tab(browser: browser)
     let insertAt = anchor.flatMap { a in tabs.firstIndex { $0 === a } }.map { $0 + 1 } ?? tabs.count
     tabs.insert(tab, at: insertAt)
     if activeIndex >= insertAt { activeIndex += 1 }
-    if foreground || activeTab == nil {
+    // A deferred tab is never auto-selected: selecting would load it.
+    if foreground || (activeTab == nil && !deferred) {
       select(index: insertAt)
     } else {
       syncStrip()
@@ -208,7 +213,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
   func select(index: Int) {
     guard tabs.indices.contains(index) else { return }
+    activeTab?.lastActive = Date()
     activeIndex = index
+    tabs[index].lastActive = Date()
     for (i, tab) in tabs.enumerated() { tab.browser.setHidden(i != index) }
     syncStrip()
     updateToolbar()
@@ -273,14 +280,53 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   // MARK: Session
 
   var session: SessionStore.Session {
-    SessionStore.Session(urls: tabs.map(\.browser.url).filter { !$0.isEmpty }, active: max(activeIndex, 0))
+    let kept = tabs.filter { !$0.browser.url.isEmpty }
+    return SessionStore.Session(urls: kept.map(\.browser.url), titles: kept.map(\.browser.title),
+                                active: max(activeIndex, 0))
   }
 
   private func saveSession() { SessionStore.save(session) }
 
+  /// Only the active tab loads; the others start their renderer when first
+  /// shown, so a large session opens instantly and uses little memory.
   func restore(_ session: SessionStore.Session) {
-    for url in session.urls { openTab(url: url, foreground: false) }
-    select(index: min(session.active, tabs.count - 1))
+    let active = min(max(session.active, 0), session.urls.count - 1)
+    for (i, url) in session.urls.enumerated() {
+      let title = i < session.titles.count ? session.titles[i] : nil
+      openTab(url: url, foreground: false, title: title, deferred: i != active)
+    }
+    select(index: tabs.count - session.urls.count + active)
+  }
+
+  // MARK: Memory
+
+  static let idleDiscardAfter: TimeInterval = 30 * 60
+  private var discardTimer: Timer?
+  private var memoryPressure: DispatchSourceMemoryPressure?
+
+  /// Free renderers of background tabs: on a timer for tabs idle longer than
+  /// `idleDiscardAfter`, and immediately when macOS reports memory pressure.
+  func startDiscarding() {
+    discardTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+      self?.discardTabs(idleFor: BrowserWindowController.idleDiscardAfter)
+    }
+    let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+    source.setEventHandler { [weak self, weak source] in
+      let critical = source?.data.contains(.critical) ?? false
+      self?.discardTabs(idleFor: critical ? 0 : 5 * 60)
+    }
+    source.resume()
+    memoryPressure = source
+  }
+
+  @discardableResult
+  func discardTabs(idleFor seconds: TimeInterval) -> Int {
+    let cutoff = Date().addingTimeInterval(-seconds)
+    var count = 0
+    for tab in tabs where tab !== activeTab && tab.browser.loaded && tab.lastActive < cutoff {
+      if tab.browser.discard() { count += 1 }
+    }
+    return count
   }
 
   // MARK: KanBrowserDelegate
@@ -314,6 +360,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
   func browser(_ browser: KanBrowser, didChangeFavicon favicon: NSImage?) {
     guard let tab = tabs.first(where: { $0.browser === browser }) else { return }
+    if let favicon { FaviconCache.store(favicon, for: browser.url) }
     strip.update(tab.model)
   }
 

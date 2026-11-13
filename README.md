@@ -33,7 +33,7 @@ For daily use, install a copy so development builds never touch the Kan you brow
 scripts/install.sh         # copies build/Kan.app to ~/Applications/Kan.app
 ```
 
-A running Kan keeps working through `bundle.sh` and `install.sh`; quit and reopen it to switch versions. Open tabs are restored on every launch (URLs passed on the command line open as extra tabs), and logins live in the Chromium profile.
+A running Kan keeps working through `bundle.sh` and `install.sh`; quit and reopen it to switch versions. Open tabs are restored on every launch (URLs passed on the command line open as extra tabs), and logins live in the Chromium profile. Only the active tab loads at launch; the others load when shown. Background tabs idle for 30 minutes, or any background tab when macOS reports memory pressure, are discarded and reload when shown.
 
 To run a development instance next to it, give it its own data directory and CDP port:
 
@@ -59,6 +59,7 @@ kan shot page.png              # screenshot a page, background tabs included
 kan winshot window.png         # screenshot the whole window
 kan cdp Network.getCookies     # any Chrome DevTools Protocol method
 kan reload --tab 3             # also recovers a crashed tab
+kan discard 3                  # free a background tab's memory; it reloads when shown or used
 kan info                       # every RPC method
 ```
 

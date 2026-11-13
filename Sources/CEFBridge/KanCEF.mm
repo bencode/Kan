@@ -272,6 +272,8 @@ class KanFaviconCallback : public CefDownloadImageCallback {
   CefRefPtr<CefRegistration> devtoolsRegistration_;
   __weak NSView *parent_;
   BOOL hidden_;
+  BOOL creating_;    // CreateBrowser called, OnAfterCreated not yet
+  BOOL discarding_;  // CloseBrowser called by discard
   NSString *pendingURL_;
   int nextMessageId_;
   NSMutableDictionary<NSNumber *, KanDevToolsCompletion> *pending_;
@@ -281,23 +283,64 @@ class KanFaviconCallback : public CefDownloadImageCallback {
 }
 
 - (instancetype)initWithParent:(NSView *)parent url:(NSString *)url {
+  return [self initWithParent:parent url:url title:nil deferred:NO];
+}
+
+- (instancetype)initWithParent:(NSView *)parent
+                           url:(NSString *)url
+                         title:(NSString *)title
+                      deferred:(BOOL)deferred {
   self = [super init];
   if (!self) return nil;
   parent_ = parent;
   _url = [url copy];
-  _title = @"";
-  _loading = YES;
+  _title = [title copy] ?: @"";
   pending_ = [NSMutableDictionary dictionary];
   queued_ = [NSMutableArray array];
   client_ = new KanClient(self);
+  if (!deferred) [self ensureLoaded];
+  return self;
+}
+
+- (BOOL)loaded {
+  return (browser_ != nullptr && !discarding_) || creating_;
+}
+
+/// Create the CEF browser for the current URL if there is none yet.
+- (void)ensureLoaded {
+  if (browser_ || creating_) return;
+  creating_ = YES;
+  discarding_ = NO;
+  _loading = YES;
   CefWindowInfo info;
-  NSSize size = parent.bounds.size;
-  info.SetAsChild((__bridge CefWindowHandle)parent,
+  NSSize size = parent_.bounds.size;
+  info.SetAsChild((__bridge CefWindowHandle)parent_,
                   CefRect(0, 0, (int)size.width, (int)size.height));
   info.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
   CefBrowserSettings browserSettings;
+  NSString *url = pendingURL_ ?: _url;
+  pendingURL_ = nil;
   CefBrowserHost::CreateBrowser(info, client_, url.UTF8String, browserSettings, nullptr, nullptr);
-  return self;
+  // Calls queued while unloaded run once the page has loaded; this bounds the
+  // wait for pages that never finish.
+  __weak KanBrowser *weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    [weakSelf drainQueued];
+  });
+}
+
+- (void)drainQueued {
+  if (!browser_ || queued_.count == 0) return;
+  NSArray *queued = [queued_ copy];
+  [queued_ removeAllObjects];
+  for (dispatch_block_t call in queued) call();
+}
+
+- (BOOL)discard {
+  if (!browser_ || !hidden_ || discarding_) return NO;
+  discarding_ = YES;
+  browser_->GetHost()->CloseBrowser(true);
+  return YES;
 }
 
 - (NSView *)view {
@@ -306,6 +349,7 @@ class KanFaviconCallback : public CefDownloadImageCallback {
 
 - (void)didCreate:(CefRefPtr<CefBrowser>)browser {
   browser_ = browser;
+  creating_ = NO;
   _identifier = browser->GetIdentifier();
   devtoolsRegistration_ =
       browser->GetHost()->AddDevToolsMessageObserver(new KanDevToolsObserver(self));
@@ -317,18 +361,25 @@ class KanFaviconCallback : public CefDownloadImageCallback {
     [self loadURL:pendingURL_];
     pendingURL_ = nil;
   }
-  NSArray *queued = [queued_ copy];
-  [queued_ removeAllObjects];
-  for (dispatch_block_t call in queued) call();
   [self.delegate browserDidChangeState:self];
 }
 
 - (void)didClose {
   devtoolsRegistration_ = nullptr;
   browser_ = nullptr;
-  for (KanDevToolsCompletion completion in pending_.allValues)
-    completion(NO, @"{\"message\":\"tab closed\"}");
+  unresponsive_ = nullptr;
+  NSString *error = ErrorJSON(discarding_ ? @"tab was discarded" : @"tab closed");
+  for (KanDevToolsCompletion completion in pending_.allValues) completion(NO, error);
   [pending_ removeAllObjects];
+  if (discarding_) {
+    discarding_ = NO;
+    _loading = NO;
+    _canGoBack = NO;
+    _canGoForward = NO;
+    if (_pageState != KanPageStateOK) [self setPageState:KanPageStateOK reason:nil];
+    [self.delegate browserDidChangeState:self];
+    if (queued_.count) [self ensureLoaded];  // an agent asked for it meanwhile
+  }
 }
 
 - (void)setPageState:(KanPageState)state reason:(NSString *)reason {
@@ -418,10 +469,12 @@ class KanFaviconCallback : public CefDownloadImageCallback {
   _canGoBack = back;
   _canGoForward = forward;
   [self.delegate browserDidChangeState:self];
+  if (!loading) [self drainQueued];
 }
 
 - (void)setHidden:(BOOL)hidden {
   hidden_ = hidden;
+  if (!hidden) [self ensureLoaded];
   [self view].hidden = hidden;
   if (browser_) browser_->GetHost()->WasHidden(hidden);
 }
@@ -437,6 +490,10 @@ class KanFaviconCallback : public CefDownloadImageCallback {
     browser_->GetMainFrame()->LoadURL(url.UTF8String);
   } else {
     pendingURL_ = [url copy];
+    if (!creating_) {
+      _url = [url copy];
+      [self ensureLoaded];
+    }
   }
 }
 
@@ -448,6 +505,7 @@ class KanFaviconCallback : public CefDownloadImageCallback {
 }
 - (void)reload {
   if (browser_) browser_->Reload();
+  else [self ensureLoaded];
 }
 - (void)stop {
   if (browser_) browser_->StopLoad();
@@ -469,10 +527,13 @@ class KanFaviconCallback : public CefDownloadImageCallback {
                timeout:(NSTimeInterval)timeout
             completion:(KanDevToolsCompletion)completion {
   if (!browser_) {
+    // Not loaded (deferred or discarded): load it in the background and run
+    // the call once the page has loaded.
     __weak KanBrowser *weakSelf = self;
     [queued_ addObject:^{
       [weakSelf devToolsMethod:method params:paramsJSON timeout:timeout completion:completion];
     }];
+    if (!discarding_) [self ensureLoaded];
     return;
   }
   if (_pageState == KanPageStateCrashed) {

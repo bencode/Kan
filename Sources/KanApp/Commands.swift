@@ -19,6 +19,7 @@ final class Commands {
     "tabs.open": "{url, background?} → open a tab next to the active one",
     "tabs.activate": "{tab} → show a tab to the user",
     "tabs.close": "{tab}",
+    "tabs.discard": "{tab} → free a background tab's renderer; it reloads when shown or used",
     "page.navigate": "{tab?, url}",
     "page.back": "{tab?}",
     "page.forward": "{tab?}",
@@ -51,6 +52,12 @@ final class Commands {
       case "tabs.activate":
         let tab = try target(params, required: true)
         window.select(index: window.tabs.firstIndex { $0 === tab }!)
+        reply(.success(describe(tab)))
+      case "tabs.discard":
+        let tab = try target(params, required: true)
+        guard tab.browser.discard() else {
+          throw RPCError(tab === window.activeTab ? "cannot discard the visible tab" : "tab \(tab.id) is not loaded")
+        }
         reply(.success(describe(tab)))
       case "tabs.close":
         window.close(tab: try target(params, required: true))
@@ -136,6 +143,7 @@ final class Commands {
       "active": tab === window.activeTab,
     ]
     info["state"] = Commands.stateName(tab)
+    info["loaded"] = tab.browser.loaded
     if let reason = tab.browser.crashReason { info["crashReason"] = reason }
     return info
   }

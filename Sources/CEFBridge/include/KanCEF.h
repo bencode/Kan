@@ -50,7 +50,21 @@ typedef void (^KanDevToolsCompletion)(BOOL success, NSString *json);
 /// crashed | killed | oom | launch-failed | integrity-failure | abnormal
 @property(nonatomic, readonly, copy, nullable) NSString *crashReason;
 
+/// Starts loading immediately.
 - (instancetype)initWithParent:(NSView *)parent url:(NSString *)url;
+/// With deferred:YES no renderer is started until the tab is shown, navigated
+/// or used by an agent; until then only url and title are known.
+- (instancetype)initWithParent:(NSView *)parent
+                           url:(NSString *)url
+                         title:(nullable NSString *)title
+                      deferred:(BOOL)deferred;
+
+/// Whether a CEF browser (and so a renderer process) exists for this tab.
+@property(nonatomic, readonly) BOOL loaded;
+/// Close the CEF browser to free its renderer, keeping url, title and favicon.
+/// The page loads again when the tab is shown or used. Back/forward history
+/// is lost. Returns NO for a visible or not-loaded tab.
+- (BOOL)discard;
 - (void)setHidden:(BOOL)hidden;
 - (void)focus;
 - (void)loadURL:(NSString *)url;

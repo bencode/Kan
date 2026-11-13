@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       window.openTab(url: AddressInput.resolve(url), foreground: i == urls.count - 1)
     }
     if window.tabs.isEmpty { window.openTab(url: "about:blank", foreground: true) }
+    window.startDiscarding()
     window.showWindow(nil)
     NSApp.activate(ignoringOtherApps: true)
 
