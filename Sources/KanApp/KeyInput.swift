@@ -29,6 +29,12 @@ enum KeyInput {
     ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, "`": 50,
   ]
 
+  // What Shift produces on a US layout, as a real keyboard reports it.
+  private static let shifted: [Character: Character] = [
+    "1": "!", "2": "@", "3": "#", "4": "$", "5": "%", "6": "^", "7": "&", "8": "*", "9": "(", "0": ")",
+    "-": "_", "=": "+", "[": "{", "]": "}", "\\": "|", ";": ":", "'": "\"", ",": "<", ".": ">", "/": "?", "`": "~",
+  ]
+
   struct ParseError: Error { let message: String }
 
   static func events(for combo: String, window: NSWindow?) throws -> [NSEvent] {
@@ -38,15 +44,25 @@ enum KeyInput {
       if let flag = modifiers[part] { flags.insert(flag) } else { key = part }
     }
     guard let key else { throw ParseError(message: "no key in \(combo)") }
-    let code: UInt16, chars: String
+    var code: UInt16, chars: String
     if let n = named[key] {
       (code, chars) = n
     } else if key.count == 1, let c = key.first, let k = codes[c] {
       (code, chars) = (k, key)
+    } else if key.count == 1, let c = key.first,
+              let base = shifted.first(where: { $0.value == c })?.key, let k = codes[base] {
+      // "cmd+}" means the same keys as "cmd+shift+]"
+      (code, chars) = (k, String(c))
+      flags.insert(.shift)
     } else {
       throw ParseError(message: "unknown key: \(key)")
     }
-    let shown = flags.contains(.shift) ? chars.uppercased() : chars
+    // A real keyboard reports the shifted character in both fields; AppKit
+    // matches menu key equivalents against it.
+    if flags.contains(.shift), chars.count == 1, let c = chars.first {
+      chars = shifted[c].map(String.init) ?? chars.uppercased()
+    }
+    let shown = chars
     return [NSEvent.EventType.keyDown, .keyUp].compactMap { type in
       NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags,
                        timestamp: ProcessInfo.processInfo.systemUptime,

@@ -63,6 +63,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
       item.submenu = menu
       main.addItem(item)
     }
+    // Shifted shortcuts follow the AppKit convention: the key equivalent is the
+    // shifted character ("T", "}") with .command only; Shift is implied.
     func item(_ title: String, _ action: Selector, _ key: String,
               _ mods: NSEvent.ModifierFlags = .command, target: AnyObject? = nil) -> NSMenuItem {
       let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
@@ -78,13 +80,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
     ])
     submenu("File", [
       item("New Tab", #selector(BrowserWindowController.newTab(_:)), "t", target: w),
-      item("Reopen Closed Tab", #selector(BrowserWindowController.reopenClosedTab(_:)), "t", [.command, .shift], target: w),
+      item("Reopen Closed Tab", #selector(BrowserWindowController.reopenClosedTab(_:)), "T", target: w),
       item("Open Location…", #selector(BrowserWindowController.focusAddress(_:)), "l", target: w),
       item("Close Tab", #selector(BrowserWindowController.closeTab(_:)), "w", target: w),
     ])
     submenu("Edit", [
       item("Undo", Selector(("undo:")), "z"),
-      item("Redo", Selector(("redo:")), "z", [.command, .shift]),
+      item("Redo", Selector(("redo:")), "Z"),
       .separator(),
       item("Cut", #selector(NSText.cut(_:)), "x"),
       item("Copy", #selector(NSText.copy(_:)), "c"),
@@ -100,8 +102,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
       item("Forward", #selector(BrowserWindowController.goForward(_:)), "]", target: w),
     ])
     var tabItems = [
-      item("Next Tab", #selector(BrowserWindowController.nextTab(_:)), "]", [.command, .shift], target: w),
-      item("Previous Tab", #selector(BrowserWindowController.previousTab(_:)), "[", [.command, .shift], target: w),
+      item("Next Tab", #selector(BrowserWindowController.nextTab(_:)), "}", target: w),
+      item("Previous Tab", #selector(BrowserWindowController.previousTab(_:)), "{", target: w),
       .separator(),
     ]
     for n in 1...9 {
