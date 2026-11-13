@@ -1,7 +1,7 @@
 import AppKit
 import CEFBridge
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate {
   var window: BrowserWindowController!
   var server: RPCServer?
 
@@ -29,12 +29,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
-  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+  private var quitting = false
+
+  /// Called by KanApplication.terminate: outside any event handler (see the
+  /// note in KanCEF.h). Save, close every browser, and terminate for real once
+  /// they are gone, so CefShutdown runs with no browser alive.
+  func applicationRequestQuit(_ application: NSApplication) {
+    guard !quitting else { return }
+    quitting = true
     server?.stop()
     SessionStore.saveNow(window.session)
     window.closeAll()
+    let deadline = Date().addingTimeInterval(3)
+    let timer = Timer(timeInterval: 0.02, repeats: true) { timer in
+      guard KanCEF.liveBrowserCount() == 0 || Date() > deadline else { return }
+      timer.invalidate()
+      (NSApp as? KanApplication)?.readyToTerminate = true
+      NSApp.terminate(nil)
+    }
+    RunLoop.main.add(timer, forMode: .common)
+  }
+
+  func applicationWillTerminate(_ notification: Notification) {
     KanCEF.shutdown()
-    return .terminateNow
   }
 
   private func buildMenu() -> NSMenu {

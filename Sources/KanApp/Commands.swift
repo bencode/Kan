@@ -15,6 +15,7 @@ final class Commands {
 
   static let methods: [String: String] = [
     "app.info": "Version, CDP port, socket path",
+    "app.key": "{keys} → press a shortcut in Kan as a keyboard would, e.g. cmd+t, cmd+shift+]",
     "tabs.list": "All tabs: id, url, title, loading, active",
     "tabs.open": "{url, background?} → open a tab next to the active one",
     "tabs.activate": "{tab} → show a tab to the user",
@@ -42,6 +43,11 @@ final class Commands {
           "cdpPort": Int(cdpPort),
           "methods": Commands.methods,
         ]))
+      case "app.key":
+        let events = try KeyInput.events(for: try string(params, "keys"), window: window.window)
+        // Reply first: the shortcut may close tabs or quit the app.
+        reply(.success(true))
+        DispatchQueue.main.async { events.forEach { NSApp.sendEvent($0) } }
       case "tabs.list":
         reply(.success(window.tabs.map(describe)))
       case "tabs.open":
@@ -110,6 +116,8 @@ final class Commands {
       }
     } catch let error as RPCError {
       reply(.failure(error))
+    } catch let error as KeyInput.ParseError {
+      reply(.failure(RPCError(error.message)))
     } catch {
       reply(.failure(RPCError("\(error)")))
     }

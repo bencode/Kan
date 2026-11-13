@@ -4,7 +4,18 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// NSApplication subclass that satisfies CEF's CefAppProtocol.
 /// Must be the app's principal class.
+///
+/// terminate: is deferred, as in CEF's cefclient: Cmd+Q arrives inside
+/// sendEvent:, where CEF postpones closing browsers, so quitting there cannot
+/// finish. Until readyToTerminate is set, terminate: returns at once and asks
+/// the delegate (applicationRequestQuit:, called on the next run loop turn) to
+/// close the browsers and call terminate: again when they are gone.
 @interface KanApplication : NSApplication
+@property(nonatomic) BOOL readyToTerminate;
+@end
+
+@protocol KanApplicationDelegate <NSApplicationDelegate>
+- (void)applicationRequestQuit:(NSApplication *)application;
 @end
 
 @class KanBrowser;
@@ -30,6 +41,10 @@ typedef NS_ENUM(NSInteger, KanPageState) {
 
 @interface KanCEF : NSObject
 + (BOOL)startWithRemoteDebuggingPort:(int)port cachePath:(NSString *)cachePath;
+/// Number of CEF browsers that exist (created and not yet closed).
++ (NSInteger)liveBrowserCount;
+/// Call after every browser has closed; skips CefShutdown (which would
+/// CHECK-fail) if some are still alive.
 + (void)shutdown;
 @end
 

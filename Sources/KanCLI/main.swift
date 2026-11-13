@@ -18,6 +18,7 @@ let usage = """
   kan winshot <file.png>            screenshot the whole Kan window
   kan cdp <Method> [json] [--tab N] raw DevTools Protocol call
   kan call <method> [json]          raw Kan RPC call
+  kan key <combo>                   press a Kan shortcut, e.g. cmd+t, cmd+shift+t, cmd+l
   kan info                          version, CDP port, all RPC methods
 
   --timeout S   give up on a page call after S seconds (default 30)
@@ -120,6 +121,7 @@ case "cdp":
 case "call":
   printJSON(call(arg(1, "method"), args.count > 2 ? parseObject(args[2]) : [:]))
 case "info": printJSON(call("app.info", [:]))
+case "key": printJSON(call("app.key", ["keys": arg(1, "combo")]))
 case "help", "-h", "--help": print(usage)
 default: fail("unknown command \(args[0])\n\n\(usage)")
 }

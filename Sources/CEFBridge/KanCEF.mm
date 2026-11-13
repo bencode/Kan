@@ -25,6 +25,15 @@
   CefScopedSendingEvent sendingEventScoper;
   [super sendEvent:event];
 }
+- (void)terminate:(id)sender {
+  id delegate = self.delegate;
+  if (self.readyToTerminate || ![delegate respondsToSelector:@selector(applicationRequestQuit:)]) {
+    [super terminate:sender];
+    return;
+  }
+  // Leave the current event first; the delegate calls terminate: again.
+  dispatch_async(dispatch_get_main_queue(), ^{ [delegate applicationRequestQuit:self]; });
+}
 @end
 
 @interface KanBrowser ()
@@ -246,18 +255,32 @@ class KanFaviconCallback : public CefDownloadImageCallback {
     NSLog(@"[kan] CefInitialize failed");
     return NO;
   }
-  // Fallback pump, as cefclient's external pump does.
-  [NSTimer scheduledTimerWithTimeInterval:1.0 / 30
-                                  repeats:YES
-                                    block:^(NSTimer *timer) { DoWork(); }];
+  // Fallback pump, as cefclient's external pump does. Common modes keep CEF
+  // running during menu tracking, live resize and a pending quit.
+  NSTimer *pump = [NSTimer timerWithTimeInterval:1.0 / 30
+                                         repeats:YES
+                                           block:^(NSTimer *timer) { DoWork(); }];
+  [NSRunLoop.mainRunLoop addTimer:pump forMode:NSRunLoopCommonModes];
   return YES;
 }
 
++ (NSInteger)liveBrowserCount {
+  return g_live;
+}
+
 + (void)shutdown {
+  // Browsers finish closing through blocks queued on the main queue (see
+  // DoClose), so run the main run loop while waiting, not just sleep.
   NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:3];
   while (g_live > 0 && deadline.timeIntervalSinceNow > 0) {
     DoWork();
-    [NSThread sleepForTimeInterval:0.01];
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
+  }
+  if (g_live > 0) {
+    // CefShutdown CHECK-fails with live browsers; skipping it only skips
+    // cleanup, while calling it would crash the app on quit.
+    NSLog(@"[kan] %d browser(s) still open after 3s; exiting without CefShutdown", g_live);
+    return;
   }
   CefShutdown();
   delete g_loader;
