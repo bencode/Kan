@@ -27,6 +27,22 @@ scripts/bundle.sh          # release build → build/Kan.app
 open build/Kan.app
 ```
 
+For daily use, install a copy so development builds never touch the Kan you browse with:
+
+```sh
+scripts/install.sh         # copies build/Kan.app to ~/Applications/Kan.app
+```
+
+A running Kan keeps working through `bundle.sh` and `install.sh`; quit and reopen it to switch versions. Open tabs are restored on every launch (URLs passed on the command line open as extra tabs), and logins live in the Chromium profile.
+
+To run a development instance next to it, give it its own data directory and CDP port:
+
+```sh
+export KAN_HOME=~/Library/Caches/kan/dev   # profile, session and socket; keep the path short (socket limit)
+build/Kan.app/Contents/MacOS/Kan --home=$KAN_HOME --cdp-port=9335
+build/Kan.app/Contents/Resources/bin/kan tabs   # the CLI follows KAN_HOME too
+```
+
 The first run downloads CEF (~130 MB) into `~/Library/Caches/kan/cef` and extracts it into `vendor/cef`.
 
 ## Agent tools

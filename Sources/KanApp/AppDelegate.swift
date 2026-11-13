@@ -8,15 +8,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
     window = BrowserWindowController()
     NSApp.mainMenu = buildMenu()
+    // Always restore the previous session first; URLs given on the command
+    // line open as extra tabs, like links opened from another app.
+    if let session = SessionStore.load() { window.restore(session) }
     let urls = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }
-    if !urls.isEmpty {
-      urls.forEach { window.openTab(url: AddressInput.resolve($0), foreground: false) }
-      window.select(index: 0)
-    } else if let session = SessionStore.load() {
-      window.restore(session)
-    } else {
-      window.openTab(url: "about:blank", foreground: true)
+    for (i, url) in urls.enumerated() {
+      window.openTab(url: AddressInput.resolve(url), foreground: i == urls.count - 1)
     }
+    if window.tabs.isEmpty { window.openTab(url: "about:blank", foreground: true) }
     window.showWindow(nil)
     NSApp.activate(ignoringOtherApps: true)
 

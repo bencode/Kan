@@ -6,14 +6,20 @@ import Foundation
 ///   ← {"id": 1, "result": [...]}
 ///   ← {"id": 1, "error": {"message": "..."}}
 public enum KanRPC {
-  /// `$KAN_SOCKET`, else ~/Library/Application Support/Kan/kan.sock
+  /// `$KAN_SOCKET`, else <supportDirectory>/kan.sock
   public static var socketPath: String {
     if let path = ProcessInfo.processInfo.environment["KAN_SOCKET"], !path.isEmpty { return path }
     return supportDirectory.appendingPathComponent("kan.sock").path
   }
 
+  /// Where Kan keeps its Chromium profile, session and socket.
+  /// `$KAN_HOME` overrides it, so a development build can run next to the
+  /// Kan you use every day without touching its tabs or logins.
   public static var supportDirectory: URL {
-    FileManager.default.homeDirectoryForCurrentUser
+    if let home = ProcessInfo.processInfo.environment["KAN_HOME"], !home.isEmpty {
+      return URL(fileURLWithPath: (home as NSString).expandingTildeInPath, isDirectory: true)
+    }
+    return FileManager.default.homeDirectoryForCurrentUser
       .appendingPathComponent("Library/Application Support/Kan", isDirectory: true)
   }
 

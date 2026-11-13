@@ -11,7 +11,10 @@ scripts/cef.sh
 swift build -c "$CONFIG"
 BIN="$(swift build -c "$CONFIG" --show-bin-path)"
 
-APP="$ROOT/build/Kan.app"
+# Assemble next to the old bundle and swap at the end: a Kan running from
+# build/Kan.app keeps its open files and can still launch helper processes.
+FINAL="$ROOT/build/Kan.app"
+APP="$ROOT/build/.Kan.app.new"
 ID="dev.kan.browser"
 VERSION="0.0.1"
 rm -rf "$APP"
@@ -54,4 +57,7 @@ for suffix in "" " (GPU)" " (Renderer)" " (Plugin)" " (Alerts)"; do
 done
 
 codesign --force --deep --sign - "$APP" >/dev/null 2>&1
-echo "built $APP ($(du -sh "$APP" | cut -f1))"
+rm -rf "$ROOT/build/.Kan.app.old"
+[[ -d "$FINAL" ]] && mv "$FINAL" "$ROOT/build/.Kan.app.old"
+mv "$APP" "$FINAL"
+echo "built $FINAL ($(du -sh "$FINAL" | cut -f1))"
