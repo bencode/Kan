@@ -25,6 +25,8 @@ final class Commands {
     "page.back": "{tab?}",
     "page.forward": "{tab?}",
     "page.reload": "{tab?} — also recovers a crashed tab",
+    "devtools.open": "{tab?, side?} → open the tab's DevTools; side: right | bottom | window",
+    "devtools.close": "{tab?}",
     "page.terminate": "{tab?} → end an unresponsive page (it becomes crashed; reload to recover)",
     "page.text": "{tab?} → url, title, visible text",
     "page.eval": "{tab?, expression} → JSON value (promises awaited)",
@@ -61,6 +63,7 @@ final class Commands {
         reply(.success(describe(tab)))
       case "tabs.discard":
         let tab = try target(params, required: true)
+        guard tab.devtools == nil else { throw RPCError("tab \(tab.id) has DevTools open") }
         guard tab.browser.discard() else {
           throw RPCError(tab === window.activeTab ? "cannot discard the visible tab" : "tab \(tab.id) is not loaded")
         }
@@ -78,6 +81,14 @@ final class Commands {
         let tab = try target(params); tab.browser.goForward(); reply(.success(describe(tab)))
       case "page.reload":
         let tab = try target(params); tab.browser.reload(); reply(.success(describe(tab)))
+      case "devtools.open", "devtools.close":
+        let tab = try target(params)
+        if let name = params["side"] as? String {
+          guard let side = DevToolsDock.Side(rawValue: name) else { throw RPCError("side must be right, bottom or window") }
+          window.setDevToolsSide(side)
+        }
+        window.setDevTools(tab, open: method == "devtools.open")
+        reply(.success(["tab": tab.id, "side": window.devToolsSide.rawValue]))
       case "page.terminate":
         let tab = try target(params)
         guard window.terminatePage(tab) else {
@@ -152,6 +163,7 @@ final class Commands {
     ]
     info["state"] = Commands.stateName(tab)
     info["loaded"] = tab.browser.loaded
+    info["devtools"] = tab.devtools != nil
     if let reason = tab.browser.crashReason { info["crashReason"] = reason }
     return info
   }

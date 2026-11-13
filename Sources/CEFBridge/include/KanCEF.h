@@ -87,7 +87,8 @@ typedef void (^KanDevToolsCompletion)(BOOL success, NSString *json);
 - (void)goForward;
 - (void)reload;
 - (void)stop;
-- (void)showDevTools;
+/// The CEF view showing the page, once the browser exists.
+@property(nonatomic, readonly, nullable) NSView *view;
 - (void)close;
 
 /// For an unresponsive page: end its renderer process (the tab becomes

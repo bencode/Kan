@@ -60,12 +60,16 @@ kan winshot window.png         # screenshot the whole window
 kan cdp Network.getCookies     # any Chrome DevTools Protocol method
 kan reload --tab 3             # also recovers a crashed tab
 kan discard 3                  # free a background tab's memory; it reloads when shown or used
+kan devtools bottom            # open DevTools: on | off | right | bottom | window
+kan key cmd+shift+t            # press any Kan shortcut, as a keyboard would
 kan info                       # every RPC method
 ```
 
 Page calls never hang: they fail when the tab's renderer process dies and time out after 30 s (`--timeout S` to change). Each tab runs in its own Chromium renderer process, so a crashed or stuck page does not affect other tabs or the shell.
 
 The protocol is one JSON object per line: `{"id":1,"method":"tabs.list","params":{}}`. Every feature is added to the RPC surface first; the CLI and any UI are clients of it.
+
+DevTools (Cmd+Opt+I) docks to the right of the page, below it, or opens in a separate window (View menu; Cmd+Shift+D switches sides), and every tab has its own. CEF's built-in DevTools cannot be embedded in a window it does not own, so Kan loads the DevTools frontend served by its CDP port in a regular browser view, the way remote debugging works.
 
 Kan also exposes a standard CDP endpoint on `127.0.0.1:9333` (`--cdp-port=N` to change), so tools such as Playwright or agent-browser can attach with `connectOverCDP`.
 

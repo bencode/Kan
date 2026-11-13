@@ -555,13 +555,6 @@ class KanFaviconCallback : public CefDownloadImageCallback {
   if (browser_) browser_->StopLoad();
 }
 
-- (void)showDevTools {
-  if (!browser_) return;
-  CefWindowInfo info;
-  CefBrowserSettings settings;
-  browser_->GetHost()->ShowDevTools(info, nullptr, settings, CefPoint());
-}
-
 - (void)close {
   closed_ = YES;
   [self failQueued:@"tab closed"];

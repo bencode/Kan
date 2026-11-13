@@ -7,6 +7,11 @@ final class Tab {
   let browser: KanBrowser
   /// Last time the tab was shown; idle background tabs get discarded.
   var lastActive = Date()
+  /// This tab's DevTools: the DevTools frontend in a browser of its own,
+  /// connected to the page over the CDP port (see setDevTools).
+  var devtools: KanBrowser?
+  private(set) var devtoolsPending = false
+  func setDevtoolsPending(_ pending: Bool) { devtoolsPending = pending }
   init(browser: KanBrowser) {
     id = Tab.nextId
     Tab.nextId += 1
@@ -64,6 +69,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   private let strip = TabStripView()
   private let toolbar = FillView()
   private let content = NSView()
+  private let devTools = DevToolsDock()
   private lazy var backButton = IconButton(symbol: "chevron.left", label: "Back", target: self, action: #selector(goBack(_:)))
   private lazy var forwardButton = IconButton(symbol: "chevron.right", label: "Forward", target: self, action: #selector(goForward(_:)))
   private lazy var reloadButton = IconButton(symbol: "arrow.clockwise", label: "Reload", target: self, action: #selector(reload(_:)))
@@ -151,8 +157,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
       content.topAnchor.constraint(equalTo: line.bottomAnchor),
       content.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-      content.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-      content.bottomAnchor.constraint(equalTo: root.bottomAnchor),
 
       crashedView.topAnchor.constraint(equalTo: content.topAnchor),
       crashedView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
@@ -164,6 +168,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
       unresponsiveBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
       unresponsiveBar.heightAnchor.constraint(equalToConstant: UnresponsiveBar.height),
     ])
+    devTools.install(page: content, in: root, below: line.bottomAnchor)
+    devTools.onWindowClosed = { [weak self] in
+      if let tab = self?.activeTab { self?.setDevTools(tab, open: false) }
+    }
     root.layoutSubtreeIfNeeded()
   }
 
@@ -181,7 +189,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     }
   }
 
-  func windowDidResize(_ notification: Notification) { alignTrafficLights() }
+  func windowDidResize(_ notification: Notification) {
+    alignTrafficLights()
+    devTools.containerDidResize()
+  }
   func windowDidBecomeKey(_ notification: Notification) { alignTrafficLights() }
   func windowDidResignKey(_ notification: Notification) { alignTrafficLights() }
   func windowWillEnterFullScreen(_ notification: Notification) { strip.leadingInset = 10 }
@@ -220,6 +231,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     syncStrip()
     updateToolbar()
     updatePageStatus()
+    updateDevTools()
     let tab = tabs[index]
     if tab.browser.url == "about:blank" || tab.browser.url.isEmpty {
       address.focus()
@@ -235,6 +247,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   func close(tab: Tab) {
     guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
     if tab.browser.url != "about:blank" { closedURLs.append(tab.browser.url) }
+    tab.devtools?.close()
+    tab.devtools = nil
     tab.browser.close()
     tabs.remove(at: index)
     if tabs.isEmpty {
@@ -249,7 +263,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   }
 
   func closeAll() {
-    tabs.forEach { $0.browser.close() }
+    for tab in tabs {
+      tab.devtools?.close()
+      tab.browser.close()
+    }
   }
 
   func tab(id: Int) -> Tab? { tabs.first { $0.id == id } }
@@ -275,6 +292,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     reloadButton.setSymbol(browser.loading ? "xmark" : "arrow.clockwise", label: browser.loading ? "Stop" : "Reload")
     address.show(url: browser.url)
     window?.title = activeTab?.displayTitle ?? "Kan"
+    devTools.setWindowTitle(activeTab?.displayTitle ?? "")
   }
 
   // MARK: Session
@@ -324,7 +342,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   func discardTabs(idleFor seconds: TimeInterval) -> Int {
     let cutoff = Date().addingTimeInterval(-seconds)
     var count = 0
-    for tab in tabs where tab !== activeTab && tab.browser.loaded && tab.lastActive < cutoff {
+    // A tab with DevTools open is being debugged; discarding would cut it off.
+    for tab in tabs where tab !== activeTab && tab.devtools == nil && tab.browser.loaded && tab.lastActive < cutoff {
       if tab.browser.discard() { count += 1 }
     }
     return count
@@ -404,7 +423,77 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
   @objc func goBack(_ sender: Any?) { activeTab?.browser.goBack() }
   @objc func goForward(_ sender: Any?) { activeTab?.browser.goForward() }
-  @objc func showDevTools(_ sender: Any?) { activeTab?.browser.showDevTools() }
+  @objc func toggleDevTools(_ sender: Any?) {
+    guard let tab = activeTab else { return }
+    setDevTools(tab, open: tab.devtools == nil)
+  }
+
+  /// Open or close a tab's DevTools. Shared by Cmd+Opt+I, the DevTools window's
+  /// close button and the devtools command.
+  ///
+  /// CEF's own DevTools cannot be embedded (DevTools browsers do not support
+  /// Alloy style, which embedding requires), so Kan loads the DevTools frontend
+  /// served by its CDP port in a regular browser and points it at the tab's
+  /// target, the way remote debugging works.
+  func setDevTools(_ tab: Tab, open: Bool) {
+    guard open else {
+      tab.devtools?.close()
+      tab.devtools = nil
+      updateDevTools()
+      return
+    }
+    guard tab.devtools == nil, !tab.devtoolsPending else { return }
+    tab.setDevtoolsPending(true)
+    tab.browser.devToolsMethod("Target.getTargetInfo", params: nil, timeout: 10) { [weak self, weak tab] ok, json in
+      guard let self, let tab else { return }
+      tab.setDevtoolsPending(false)
+      guard ok, self.tabs.contains(where: { $0 === tab }),
+            let info = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any],
+            let id = (info["targetInfo"] as? [String: Any])?["targetId"] as? String else { return }
+      let port = Int(cdpPort)
+      let url = "http://127.0.0.1:\(port)/devtools/inspector.html?ws=127.0.0.1:\(port)/devtools/page/\(id)"
+      let devtools = KanBrowser(parent: self.devTools.host, url: url)
+      devtools.delegate = self
+      tab.devtools = devtools
+      self.updateDevTools()
+      // Connected this way, the frontend treats the page as a remote device
+      // and opens a screencast pane. The page is right beside it in Kan, so
+      // turn that off; the setting persists in the profile, so this reloads
+      // the frontend once per profile at most.
+      let expression = """
+        localStorage.getItem('screencast-enabled') === 'false' ? 'ok'
+          : (localStorage.setItem('screencast-enabled', 'false'), location.reload(), 'reloaded')
+        """
+      devtools.devToolsMethod("Runtime.evaluate", params: "{\"expression\": \(Self.jsonString(expression))}",
+                              timeout: 15) { _, _ in }
+    }
+  }
+
+  var devToolsSide: DevToolsDock.Side { devTools.side }
+
+  func setDevToolsSide(_ side: DevToolsDock.Side) {
+    devTools.setSide(side)
+    updateDevTools()
+  }
+
+  @objc func dockDevToolsRight(_ sender: Any?) { setDevToolsSide(.right) }
+  @objc func dockDevToolsBottom(_ sender: Any?) { setDevToolsSide(.bottom) }
+  @objc func undockDevTools(_ sender: Any?) { setDevToolsSide(.window) }
+  @objc func toggleDevToolsDockSide(_ sender: Any?) {
+    devTools.toggleDockedSide()
+    updateDevTools()
+  }
+
+  private static func jsonString(_ text: String) -> String {
+    let data = try? JSONSerialization.data(withJSONObject: [text], options: [])
+    return data.flatMap { String(data: $0, encoding: .utf8) }.map { String($0.dropFirst().dropLast()) } ?? "\"\""
+  }
+
+  /// Show the active tab's DevTools (if any) and hide the others'.
+  private func updateDevTools() {
+    for tab in tabs { tab.devtools?.setHidden(tab !== activeTab) }
+    devTools.setShown(activeTab?.devtools != nil)
+  }
 
   @objc func nextTab(_ sender: Any?) {
     guard !tabs.isEmpty else { return }
@@ -418,6 +507,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
   @objc func selectNumberedTab(_ sender: NSMenuItem) {
     select(index: sender.tag == 9 ? tabs.count - 1 : sender.tag - 1)
+  }
+}
+
+extension BrowserWindowController: NSMenuItemValidation {
+  func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    let sides: [Selector: DevToolsDock.Side] = [
+      #selector(dockDevToolsRight(_:)): .right,
+      #selector(dockDevToolsBottom(_:)): .bottom,
+      #selector(undockDevTools(_:)): .window,
+    ]
+    if let action = item.action, let side = sides[action] { item.state = devToolsSide == side ? .on : .off }
+    return true
   }
 }
 
