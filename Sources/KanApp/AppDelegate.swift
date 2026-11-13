@@ -1,0 +1,95 @@
+import AppKit
+import CEFBridge
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+  var window: BrowserWindowController!
+  var server: RPCServer?
+
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    window = BrowserWindowController()
+    NSApp.mainMenu = buildMenu()
+    let urls = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }
+    if urls.isEmpty {
+      window.openTab(url: "https://www.google.com", foreground: true)
+    } else {
+      urls.forEach { window.openTab(url: AddressInput.resolve($0), foreground: false) }
+      window.select(index: 0)
+    }
+    window.showWindow(nil)
+    NSApp.activate(ignoringOtherApps: true)
+
+    do {
+      server = try RPCServer(commands: Commands(window: window))
+    } catch {
+      NSLog("[kan] rpc server failed: \(error)")
+    }
+  }
+
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    server?.stop()
+    window.closeAll()
+    KanCEF.shutdown()
+    return .terminateNow
+  }
+
+  private func buildMenu() -> NSMenu {
+    let main = NSMenu()
+    func submenu(_ title: String, _ items: [NSMenuItem]) {
+      let item = NSMenuItem()
+      let menu = NSMenu(title: title)
+      items.forEach(menu.addItem)
+      item.submenu = menu
+      main.addItem(item)
+    }
+    func item(_ title: String, _ action: Selector, _ key: String,
+              _ mods: NSEvent.ModifierFlags = .command, target: AnyObject? = nil) -> NSMenuItem {
+      let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
+      i.keyEquivalentModifierMask = mods
+      i.target = target
+      return i
+    }
+    let w = window!
+    submenu("Kan", [
+      item("Hide Kan", #selector(NSApplication.hide(_:)), "h"),
+      .separator(),
+      item("Quit Kan", #selector(NSApplication.terminate(_:)), "q"),
+    ])
+    submenu("File", [
+      item("New Tab", #selector(BrowserWindowController.newTab(_:)), "t", target: w),
+      item("Open Location…", #selector(BrowserWindowController.focusAddress(_:)), "l", target: w),
+      item("Close Tab", #selector(BrowserWindowController.closeTab(_:)), "w", target: w),
+    ])
+    submenu("Edit", [
+      item("Undo", Selector(("undo:")), "z"),
+      item("Redo", Selector(("redo:")), "z", [.command, .shift]),
+      .separator(),
+      item("Cut", #selector(NSText.cut(_:)), "x"),
+      item("Copy", #selector(NSText.copy(_:)), "c"),
+      item("Paste", #selector(NSText.paste(_:)), "v"),
+      item("Select All", #selector(NSText.selectAll(_:)), "a"),
+    ])
+    submenu("View", [
+      item("Reload", #selector(BrowserWindowController.reload(_:)), "r", target: w),
+      item("Toggle Agent Panel", #selector(BrowserWindowController.toggleSidebar(_:)), "\\", target: w),
+      item("Developer Tools", #selector(BrowserWindowController.showDevTools(_:)), "i", [.command, .option], target: w),
+    ])
+    submenu("History", [
+      item("Back", #selector(BrowserWindowController.goBack(_:)), "[", target: w),
+      item("Forward", #selector(BrowserWindowController.goForward(_:)), "]", target: w),
+    ])
+    var tabItems = [
+      item("Next Tab", #selector(BrowserWindowController.nextTab(_:)), "]", [.command, .shift], target: w),
+      item("Previous Tab", #selector(BrowserWindowController.previousTab(_:)), "[", [.command, .shift], target: w),
+      .separator(),
+    ]
+    for n in 1...9 {
+      let i = item("Tab \(n)", #selector(BrowserWindowController.selectNumberedTab(_:)), "\(n)", target: w)
+      i.tag = n
+      tabItems.append(i)
+    }
+    submenu("Tab", tabItems)
+    return main
+  }
+}

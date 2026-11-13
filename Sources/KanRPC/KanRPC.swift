@@ -1,0 +1,76 @@
+import Foundation
+
+/// Wire format: one JSON object per line over a Unix domain socket.
+///
+///   → {"id": 1, "method": "tabs.list", "params": {}}
+///   ← {"id": 1, "result": [...]}
+///   ← {"id": 1, "error": {"message": "..."}}
+public enum KanRPC {
+  /// `$KAN_SOCKET`, else ~/Library/Application Support/Kan/kan.sock
+  public static var socketPath: String {
+    if let path = ProcessInfo.processInfo.environment["KAN_SOCKET"], !path.isEmpty { return path }
+    return supportDirectory.appendingPathComponent("kan.sock").path
+  }
+
+  public static var supportDirectory: URL {
+    FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent("Library/Application Support/Kan", isDirectory: true)
+  }
+
+  public static func encode(_ object: Any) -> Data {
+    var data = (try? JSONSerialization.data(withJSONObject: object, options: [.fragmentsAllowed])) ?? Data("null".utf8)
+    data.append(0x0A)
+    return data
+  }
+
+  public static func decode(_ line: Data) -> [String: Any]? {
+    (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
+  }
+
+  public static func address(_ path: String) -> sockaddr_un? {
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let bytes = Array(path.utf8)
+    guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else { return nil }
+    withUnsafeMutableBytes(of: &addr.sun_path) { raw in
+      raw.copyBytes(from: bytes)
+      raw[bytes.count] = 0
+    }
+    return addr
+  }
+}
+
+/// Reads newline-delimited messages from a file descriptor.
+public final class LineReader {
+  private let fd: Int32
+  private var buffer = Data()
+
+  public init(fd: Int32) { self.fd = fd }
+
+  /// Next line without the trailing newline, or nil at EOF.
+  public func next() -> Data? {
+    while true {
+      if let nl = buffer.firstIndex(of: 0x0A) {
+        let line = buffer[buffer.startIndex..<nl]
+        buffer.removeSubrange(buffer.startIndex...nl)
+        return Data(line)
+      }
+      var chunk = [UInt8](repeating: 0, count: 65536)
+      let n = read(fd, &chunk, chunk.count)
+      if n <= 0 { return buffer.isEmpty ? nil : { defer { buffer.removeAll() }; return buffer }() }
+      buffer.append(contentsOf: chunk[0..<n])
+    }
+  }
+}
+
+public func writeAll(_ fd: Int32, _ data: Data) -> Bool {
+  data.withUnsafeBytes { raw in
+    var offset = 0
+    while offset < raw.count {
+      let n = write(fd, raw.baseAddress! + offset, raw.count - offset)
+      if n <= 0 { return false }
+      offset += n
+    }
+    return true
+  }
+}

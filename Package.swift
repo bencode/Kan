@@ -1,0 +1,49 @@
+// swift-tools-version: 6.0
+import Foundation
+import PackageDescription
+
+// CEF lives in vendor/cef (scripts/cef.sh). Absolute paths because SwiftPM
+// resolves unsafe flags relative to an unspecified working directory.
+let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().path
+let cef = "\(root)/vendor/cef"
+let cefCxx: [CXXSetting] = [.unsafeFlags(["-I\(cef)", "-fno-rtti", "-fno-exceptions"])]
+let cefLink: [LinkerSetting] = [
+  .unsafeFlags(["-L\(cef)/build/libcef_dll_wrapper", "-lcef_dll_wrapper"]),
+  .linkedLibrary("c++"),
+]
+
+let package = Package(
+  name: "Kan",
+  platforms: [.macOS(.v13)],
+  products: [
+    .executable(name: "KanApp", targets: ["KanApp"]),
+    .executable(name: "kan", targets: ["KanCLI"]),
+  ],
+  targets: [
+    // Objective-C++ bridge over the CEF C++ API. Swift only sees KanCEF.h.
+    .target(
+      name: "CEFBridge",
+      cxxSettings: cefCxx,
+      linkerSettings: cefLink + [.linkedFramework("AppKit")]
+    ),
+    // Shared by the app and the CLI: socket location and JSON-RPC envelope.
+    .target(name: "KanRPC"),
+    .executableTarget(
+      name: "KanApp",
+      dependencies: ["CEFBridge", "KanRPC"],
+      swiftSettings: [.swiftLanguageMode(.v5)]
+    ),
+    .executableTarget(
+      name: "KanCLI",
+      dependencies: ["KanRPC"],
+      swiftSettings: [.swiftLanguageMode(.v5)]
+    ),
+    // CEF sub-process executable (GPU, Renderer, Plugin, Alerts helpers).
+    .executableTarget(
+      name: "KanHelper",
+      cxxSettings: cefCxx,
+      linkerSettings: cefLink
+    ),
+  ],
+  cxxLanguageStandard: .cxx20
+)

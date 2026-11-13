@@ -1,0 +1,161 @@
+import AppKit
+import CEFBridge
+
+/// Every Kan feature an agent can use goes through here. `kan` CLI, and any
+/// future MCP or panel bridge, are thin clients of these methods.
+final class Commands {
+  let window: BrowserWindowController
+
+  init(window: BrowserWindowController) { self.window = window }
+
+  static let methods: [String: String] = [
+    "app.info": "Version, CDP port, socket path",
+    "tabs.list": "All tabs: id, url, title, loading, active",
+    "tabs.open": "{url, background?} → open a tab next to the active one",
+    "tabs.activate": "{tab} → show a tab to the user",
+    "tabs.close": "{tab}",
+    "page.navigate": "{tab?, url}",
+    "page.back": "{tab?}",
+    "page.forward": "{tab?}",
+    "page.reload": "{tab?}",
+    "page.text": "{tab?} → url, title, visible text",
+    "page.eval": "{tab?, expression} → JSON value (promises awaited)",
+    "page.screenshot": "{tab?, path} → PNG of the page viewport (works for background tabs)",
+    "window.screenshot": "{path} → PNG of the whole Kan window as the user sees it",
+    "cdp": "{tab?, method, params?} → raw Chrome DevTools Protocol call",
+  ]
+
+  func handle(method: String, params: [String: Any], reply: @escaping Reply) {
+    do {
+      switch method {
+      case "app.info":
+        reply(.success([
+          "version": "0.0.1",
+          "cdpPort": Int(cdpPort),
+          "methods": Commands.methods,
+        ]))
+      case "tabs.list":
+        reply(.success(window.tabs.map(describe)))
+      case "tabs.open":
+        let url = AddressInput.resolve(try string(params, "url"))
+        let background = params["background"] as? Bool ?? false
+        let tab = window.openTab(url: url, foreground: !background, after: window.activeTab)
+        reply(.success(describe(tab)))
+      case "tabs.activate":
+        let tab = try target(params, required: true)
+        window.select(index: window.tabs.firstIndex { $0 === tab }!)
+        reply(.success(describe(tab)))
+      case "tabs.close":
+        window.close(tab: try target(params, required: true))
+        reply(.success(true))
+      case "page.navigate":
+        let tab = try target(params)
+        tab.browser.loadURL(AddressInput.resolve(try string(params, "url")))
+        reply(.success(describe(tab)))
+      case "page.back":
+        let tab = try target(params); tab.browser.goBack(); reply(.success(describe(tab)))
+      case "page.forward":
+        let tab = try target(params); tab.browser.goForward(); reply(.success(describe(tab)))
+      case "page.reload":
+        let tab = try target(params); tab.browser.reload(); reply(.success(describe(tab)))
+      case "page.text":
+        let tab = try target(params)
+        evaluate(tab, "document.body ? document.body.innerText : ''") { result in
+          reply(result.map { ["tab": tab.id, "url": tab.browser.url, "title": tab.browser.title, "text": $0] })
+        }
+      case "page.eval":
+        evaluate(try target(params), try string(params, "expression"), reply: reply)
+      case "page.screenshot":
+        let tab = try target(params)
+        let path = (try string(params, "path") as NSString).expandingTildeInPath
+        cdp(tab, "Page.captureScreenshot", ["format": "png"]) { result in
+          reply(result.flatMap { value in
+            guard let base64 = (value as? [String: Any])?["data"] as? String,
+                  let data = Data(base64Encoded: base64) else { return .failure(RPCError("no image data")) }
+            return Commands.write(data, to: path)
+          })
+        }
+      case "window.screenshot":
+        let path = (try string(params, "path") as NSString).expandingTildeInPath
+        guard let window = window.window,
+              let image = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(window.windowNumber),
+                                                  [.boundsIgnoreFraming, .bestResolution]),
+              let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+        else { throw RPCError("window capture failed") }
+        reply(Commands.write(data, to: path))
+      case "cdp":
+        cdp(try target(params), try string(params, "method"), params["params"] as? [String: Any] ?? [:], reply: reply)
+      default:
+        reply(.failure(RPCError("unknown method: \(method)")))
+      }
+    } catch let error as RPCError {
+      reply(.failure(error))
+    } catch {
+      reply(.failure(RPCError("\(error)")))
+    }
+  }
+
+  private static func write(_ data: Data, to path: String) -> Result<Any, RPCError> {
+    do {
+      let url = URL(fileURLWithPath: path)
+      try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try data.write(to: url)
+      return .success(["path": path, "bytes": data.count])
+    } catch {
+      return .failure(RPCError("write \(path): \(error.localizedDescription)"))
+    }
+  }
+
+  private func describe(_ tab: Tab) -> [String: Any] {
+    [
+      "id": tab.id,
+      "url": tab.browser.url,
+      "title": tab.browser.title,
+      "loading": tab.browser.loading,
+      "active": tab === window.activeTab,
+    ]
+  }
+
+  private func string(_ params: [String: Any], _ key: String) throws -> String {
+    guard let value = params[key] as? String, !value.isEmpty else { throw RPCError("missing \(key)") }
+    return value
+  }
+
+  /// `tab` param, or the active tab when omitted (unless required).
+  private func target(_ params: [String: Any], required: Bool = false) throws -> Tab {
+    if let id = (params["tab"] as? NSNumber)?.intValue {
+      guard let tab = window.tab(id: id) else { throw RPCError("no tab \(id)") }
+      return tab
+    }
+    if required { throw RPCError("missing tab") }
+    guard let tab = window.activeTab else { throw RPCError("no open tab") }
+    return tab
+  }
+
+  private func cdp(_ tab: Tab, _ method: String, _ params: [String: Any], reply: @escaping Reply) {
+    let json = (try? JSONSerialization.data(withJSONObject: params)).flatMap { String(data: $0, encoding: .utf8) }
+    tab.browser.devToolsMethod(method, params: json) { success, result in
+      let value = (try? JSONSerialization.jsonObject(with: Data(result.utf8), options: [.fragmentsAllowed])) ?? result
+      if success {
+        reply(.success(value))
+      } else {
+        let message = (value as? [String: Any])?["message"] as? String ?? result
+        reply(.failure(RPCError("\(method): \(message)")))
+      }
+    }
+  }
+
+  private func evaluate(_ tab: Tab, _ expression: String, reply: @escaping Reply) {
+    let params: [String: Any] = ["expression": expression, "returnByValue": true, "awaitPromise": true]
+    cdp(tab, "Runtime.evaluate", params) { result in
+      reply(result.flatMap { value in
+        let object = value as? [String: Any] ?? [:]
+        if let exception = object["exceptionDetails"] as? [String: Any] {
+          let description = (exception["exception"] as? [String: Any])?["description"] as? String
+          return .failure(RPCError(description ?? exception["text"] as? String ?? "evaluation failed"))
+        }
+        return .success((object["result"] as? [String: Any])?["value"] ?? NSNull())
+      })
+    }
+  }
+}
