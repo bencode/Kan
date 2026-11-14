@@ -184,6 +184,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     sidebar.onEditGroup = strip.onEditGroup
     sidebar.onCollapse = { [weak self] in self?.run("window.tabs-collapse", [:]) }
     sidebar.onResize = { [weak self] width in self?.resizeSidebar(to: width) }
+    sidebar.onSearch = { [weak self] in self?.run("tab.search", [:]) }
     sidebar.onMoveTab = strip.onMoveTab
     sidebar.onMoveGroup = strip.onMoveGroup
 

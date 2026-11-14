@@ -30,7 +30,9 @@ final class VerticalTabsView: FillView {
       rows.values.forEach { $0.collapsed = collapsed }
       groupRows.values.forEach { $0.collapsed = collapsed }
       newTab.collapsed = collapsed
-      collapseButton.setSymbol(collapsed ? "sidebar.left" : "sidebar.leading", label: collapsed ? "Expand Tabs" : "Collapse Tabs")
+      collapseButton.image = SidebarIcon.image(collapsed: collapsed)
+      collapseButton.toolTip = collapsed ? "Expand Tabs" : "Collapse Tabs"
+      searchButton.isHidden = collapsed
       needsLayout = true
     }
   }
@@ -44,8 +46,20 @@ final class VerticalTabsView: FillView {
   private let scroll = NSScrollView()
   private let list = FlippedView()
   private let edge = DividerView()
-  private lazy var collapseButton = IconButton(symbol: "sidebar.leading", label: "Collapse Tabs", pointSize: 14,
-                                               target: self, action: #selector(collapseClicked))
+  private lazy var collapseButton: IconButton = {
+    let button = IconButton(symbol: "sidebar.leading", label: "Collapse Tabs", target: self,
+                            action: #selector(collapseClicked))
+    button.image = SidebarIcon.image(collapsed: false)
+    return button
+  }()
+  /// Chrome's Search Tabs button at the header's end.
+  private lazy var searchButton: IconButton = {
+    let button = IconButton(symbol: "magnifyingglass", label: "Search Tabs", target: self, action: #selector(searchClicked))
+    button.image = SidebarIcon.search
+    return button
+  }()
+  /// Search Tabs was clicked.
+  var onSearch: () -> Void = {}
   private let newTab = NewTabRow()
   private var rows: [Int: VerticalTabRow] = [:]
   private var groupRows: [Int: VerticalGroupRow] = [:]
@@ -72,9 +86,11 @@ final class VerticalTabsView: FillView {
     edge.vertical = true
     edge.fill = nil
     edge.onDrag = { [weak self] point in self?.onResize(point.x) }
-    for view in [header, line, scroll, edge, collapseButton] as [NSView] { addSubview(view) }
-    collapseButton.translatesAutoresizingMaskIntoConstraints = true
-    collapseButton.constraints.forEach { collapseButton.removeConstraint($0) }
+    for view in [header, line, scroll, edge, collapseButton, searchButton] as [NSView] { addSubview(view) }
+    for button in [collapseButton, searchButton] {
+      button.translatesAutoresizingMaskIntoConstraints = true
+      button.constraints.forEach { button.removeConstraint($0) }
+    }
     list.addSubview(newTab)
   }
 
@@ -83,6 +99,7 @@ final class VerticalTabsView: FillView {
   override var isFlipped: Bool { true }
 
   @objc private func collapseClicked() { onCollapse() }
+  @objc private func searchClicked() { onSearch() }
 
   // MARK: Model
 
@@ -124,7 +141,7 @@ final class VerticalTabsView: FillView {
   }
 
   /// Where Search Tabs hangs from: the header's button.
-  var searchAnchor: NSView { collapseButton }
+  var searchAnchor: NSView { collapsed ? collapseButton : searchButton }
 
   /// The group's header row, to anchor its editor.
   func groupRow(for id: Int) -> NSView? { groupRows[id] }
@@ -163,6 +180,7 @@ final class VerticalTabsView: FillView {
     collapseButton.frame = collapsed
       ? NSRect(x: (bounds.width - 28) / 2, y: h + 1, width: 28, height: 28)
       : NSRect(x: headerInset, y: (h - 28) / 2, width: 28, height: 28)
+    searchButton.frame = NSRect(x: bounds.width - 10 - 28, y: (h - 28) / 2, width: 28, height: 28)
     let top = collapsed ? h + 30 : h
     line.frame = NSRect(x: 12, y: top, width: bounds.width - 24, height: 1)
     scroll.frame = NSRect(x: 0, y: top + 1, width: bounds.width, height: bounds.height - top - 1)
@@ -534,4 +552,56 @@ private final class NewTabRow: FillView {
   override func mouseEntered(with event: NSEvent) { hovered = true }
   override func mouseExited(with event: NSEvent) { hovered = false }
   override func mouseDown(with event: NSEvent) { onClick() }
+}
+
+/// Chrome's collapse / expand icon for vertical tabs: three lines and a
+/// chevron pointing the way the sidebar will go ("≡‹" collapses, "≡›"
+/// expands). A template image, so it takes the button's tint.
+enum SidebarIcon {
+  static func image(collapsed: Bool) -> NSImage {
+    let image = NSImage(size: NSSize(width: 18, height: 14), flipped: true) { _ in
+      NSColor.black.setStroke()
+      let lines = NSBezierPath()
+      lines.lineWidth = 1.5
+      lines.lineCapStyle = .round
+      for (y, length) in [(2.0, 11.0), (7.0, 8.0), (12.0, 11.0)] {
+        lines.move(to: NSPoint(x: 1, y: y))
+        lines.line(to: NSPoint(x: 1 + length, y: y))
+      }
+      lines.stroke()
+      let chevron = NSBezierPath()
+      chevron.lineWidth = 1.5
+      chevron.lineCapStyle = .round
+      chevron.lineJoinStyle = .round
+      let (tip, back): (CGFloat, CGFloat) = collapsed ? (17, 13.5) : (13.5, 17)
+      chevron.move(to: NSPoint(x: back, y: 3.5))
+      chevron.line(to: NSPoint(x: tip, y: 7))
+      chevron.line(to: NSPoint(x: back, y: 10.5))
+      chevron.stroke()
+      return true
+    }
+    image.isTemplate = true
+    return image
+  }
+
+  /// Chrome's Search Tabs icon: short lines with a magnifier after them.
+  static let search: NSImage = {
+    let image = NSImage(size: NSSize(width: 18, height: 14), flipped: true) { _ in
+      NSColor.black.setStroke()
+      let path = NSBezierPath()
+      path.lineWidth = 1.5
+      path.lineCapStyle = .round
+      for (y, length) in [(2.5, 6.0), (7.0, 4.0), (11.5, 6.0)] {
+        path.move(to: NSPoint(x: 1, y: y))
+        path.line(to: NSPoint(x: 1 + length, y: y))
+      }
+      path.appendOval(in: NSRect(x: 9, y: 2.5, width: 6.5, height: 6.5))
+      path.move(to: NSPoint(x: 14.6, y: 8.1))
+      path.line(to: NSPoint(x: 17, y: 10.5))
+      path.stroke()
+      return true
+    }
+    image.isTemplate = true
+    return image
+  }()
 }
