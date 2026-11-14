@@ -88,6 +88,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   /// AppDelegate). Toolbar, tab strip and page buttons go through it, like
   /// the menus, so every action they take is a named command.
   var run: (_ command: String, _ params: [String: Any]) -> Void = { _, _ in }
+  /// The shortcut that runs a command, as the menus show it (set by AppDelegate).
+  var shortcut: (_ command: String, _ params: [String: Any]) -> String? = { _, _ in nil }
 
   private lazy var backButton = IconButton(symbol: "arrow.left", label: "Back", pointSize: 15, target: self,
                                            action: #selector(backClicked))
@@ -99,6 +101,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   private let zoomBubble = ZoomBubble()
   /// kan.db history; nil if the database could not be opened.
   var history: History?
+
+  /// Address-bar suggestions over history and the open tabs.
+  var omnibox: Omnibox {
+    Omnibox(history: history, tabs: tabs.map { ($0.id, $0.browser.title, $0.browser.url) }, activeTab: activeTab?.id)
+  }
   private let crashedView = CrashedView()
   private let unresponsiveBar = UnresponsiveBar()
 
@@ -133,7 +140,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     let line = FillView()
     line.fill = Theme.line
 
-    address.onSubmit = { [weak self] text in self?.run("page.goto", ["url": text]) }
+    address.suggest = { [weak self] text in self?.omnibox.suggest(text) ?? Omnibox.Result() }
+    address.onChoose = { [weak self] row in
+      guard let self else { return }
+      self.run(row.command, row.args)
+      // A command that leaves the page as is still ends the typing.
+      if self.address.isEditing { self.activeTab?.browser.focus() }
+    }
+    address.popup.shortcut = { [weak self] row in
+      row.kind == .command ? self?.shortcut(row.command, row.args) : nil
+    }
+    address.onForget = { [weak self] row in
+      if let url = row.args["url"] as? String { self?.run("history.delete", ["url": url]) }
+    }
     address.onCancel = { [weak self] in self?.activeTab?.browser.focus() }
     address.onZoomIcon = { [weak self] in self?.showZoomBubble(autoClose: false) }
     zoomBubble.onZoom = { [weak self] step in

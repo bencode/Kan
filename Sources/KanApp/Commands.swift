@@ -294,6 +294,13 @@ final class Commands {
         since: call.int("since").map(Int64.init), until: call.int("until").map(Int64.init),
         limit: call.int("limit") ?? 50)))
     }
+    on("history.delete") { call in
+      guard let history = window.history else { throw RPCError("history is unavailable") }
+      call.reply(.success(["deleted": try history.delete(url: call.required("url"))]))
+    }
+    on("omnibox.suggest") { call in
+      call.reply(.success(window.omnibox.suggest(call.required("text")).json))
+    }
     on("history.stats") { call in
       guard let history = window.history else { throw RPCError("history is unavailable") }
       call.reply(.success(try history.stats()))
@@ -317,9 +324,15 @@ final class Commands {
     // window
     on("window.shot") { call in
       let path = (call.required("path") as NSString).expandingTildeInPath
-      guard let nsWindow = window.window,
-            let image = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(nsWindow.windowNumber),
-                                                [.boundsIgnoreFraming, .bestResolution]),
+      // The window and what floats on it (the address bar's dropdown).
+      guard let nsWindow = window.window else { throw RPCError("no window") }
+      // CGWindowListCreateImageFromArray takes the window ids themselves as
+      // the array's values, front to back.
+      var ids = ((nsWindow.childWindows ?? []).filter(\.isVisible) + [nsWindow])
+        .map { UnsafeRawPointer(bitPattern: UInt($0.windowNumber)) }
+      guard let array = CFArrayCreate(nil, &ids, ids.count, nil),
+            let image = CGImage(windowListFromArrayScreenBounds: .null, windowArray: array,
+                                imageOption: [.boundsIgnoreFraming, .bestResolution]),
             let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
       else { throw RPCError("window capture failed") }
       call.reply(Commands.write(data, to: path))

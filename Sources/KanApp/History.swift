@@ -332,6 +332,51 @@ final class History {
     return try db.prepare(sql).bind(values + [limit]).rows()
   }
 
+  /// A page that may be suggested in the address bar.
+  struct Candidate {
+    let url: String
+    let title: String
+    let visitCount: Int
+    let typedCount: Int
+    let lastVisit: Int64
+  }
+
+  /// Pages whose title or address contains every word of `text` (any
+  /// language), plus pages whose address starts with it, for the address
+  /// bar to rank. Hidden pages (sign-in redirects) are left out.
+  func candidates(_ text: String, limit: Int = 300) throws -> [Candidate] {
+    var conditions: [String] = []
+    var values: [Any?] = []
+    for word in text.lowercased().split(separator: " ").map(String.init) {
+      if word.count >= 3 {
+        conditions.append("id IN (SELECT rowid FROM pages_search WHERE pages_search MATCH ?)")
+        values.append("\"" + word.replacingOccurrences(of: "\"", with: "\"\"") + "\"")
+      } else {
+        conditions.append("(url LIKE ? OR title LIKE ?)")
+        values += ["%\(word)%", "%\(word)%"]
+      }
+    }
+    guard !conditions.isEmpty else { return [] }
+    let sql = """
+      SELECT url, title, visit_count, typed_count, last_visit FROM pages
+      WHERE hidden = 0 AND last_visit IS NOT NULL AND \(conditions.joined(separator: " AND "))
+      ORDER BY typed_count * 20 + visit_count DESC, last_visit DESC LIMIT ?
+      """
+    return try db.prepare(sql).bind(values + [limit]).rows().map { row in
+      Candidate(url: row["url"] as? String ?? "", title: row["title"] as? String ?? "",
+                visitCount: Int(row["visit_count"] as? Int64 ?? 0), typedCount: Int(row["typed_count"] as? Int64 ?? 0),
+                lastVisit: row["last_visit"] as? Int64 ?? 0)
+    }
+  }
+
+  /// Forget a page and all its visits (Shift+Delete on a suggestion, as in
+  /// Chrome). Returns whether it was in history.
+  @discardableResult
+  func delete(url: String) throws -> Bool {
+    try db.prepare("DELETE FROM pages WHERE url = ?").bind([url]).run()
+    return sqlite3_changes(db.handle) > 0
+  }
+
   /// Page and visit totals per source.
   func stats() throws -> [String: Any] {
     let pages = try db.scalar("SELECT COUNT(*) FROM pages") ?? "0"

@@ -76,6 +76,8 @@ History lives in `kan.db` (SQLite) in the data directory: one row per page and o
 
 The protocol is one JSON object per line: `{"id":1,"method":"tab.list","params":{}}`, validated against the command table. Calls over the socket are recorded as an agent (`$KAN_AGENT` names it); menus and shortcuts as the person.
 
+The address bar works like Chrome's omnibox: typing completes addresses you typed or visit often inline (`gi` → `github.com`, `localhost:3` → `localhost:3302`) and opens a dropdown of the address, a search, open tabs, matching commands and history, ranked by how often and how recently pages were used. Up/Down move, Return opens, Escape closes, Shift+Delete forgets a history entry. Start with `>` to run a command by name. Agents get the same suggestions with `kan omnibox suggest <text>`. Nothing typed leaves the machine.
+
 Menus and shortcuts follow Chrome's for every feature Kan shares with it. DevTools (View > Developer: Cmd+Opt+I, Inspect Elements Cmd+Opt+C, JavaScript Console Cmd+Opt+J, View Source Cmd+Opt+U) docks right of, below or left of the page, or opens in a separate window: use Dock side in DevTools' own menu, or Cmd+Shift+D inside DevTools to switch back to the previous side. Every tab has its own DevTools. CEF's built-in DevTools cannot be embedded in a window it does not own, so Kan loads the DevTools frontend served by its CDP port in a regular browser view, the way remote debugging works. In that mode the frontend's host object is a stub; Kan wraps its dock and close calls and reports them back through a CDP binding.
 
 Kan also exposes a standard CDP endpoint on `127.0.0.1:9333` (`--cdp-port=N` to change), so tools such as Playwright or agent-browser can attach with `connectOverCDP`.

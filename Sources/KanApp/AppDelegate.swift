@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
     commands = Commands(window: window)
     menuTarget = CommandMenuTarget(commands: commands)
     window.run = { [weak self] name, params in self?.menuTarget.run(name, params) }
+    window.shortcut = { [weak self] name, params in self?.menuTarget.shortcut(name, params) }
     NSApp.mainMenu = buildMenu()
     // Always restore the previous session first; URLs given on the command
     // line open as extra tabs, like links opened from another app.
@@ -229,8 +230,27 @@ final class CommandMenuTarget: NSObject, NSMenuItemValidation {
   }
 
   private let commands: Commands
+  private var items: [NSMenuItem] = []
 
   init(commands: Commands) { self.commands = commands }
+
+  /// The key that runs a command with these arguments, as menus show it.
+  func shortcut(_ name: String, _ args: [String: Any]) -> String? {
+    let item = items.first { item in
+      guard let binding = item.representedObject as? Binding, binding.name == name, !item.keyEquivalent.isEmpty
+      else { return false }
+      return NSDictionary(dictionary: binding.args).isEqual(to: args)
+    }
+    guard let item else { return nil }
+    let mods = item.keyEquivalentModifierMask
+    var text = ""
+    if mods.contains(.control) { text += "⌃" }
+    if mods.contains(.option) { text += "⌥" }
+    if mods.contains(.shift) || item.keyEquivalent != item.keyEquivalent.lowercased() { text += "⇧" }
+    if mods.contains(.command) { text += "⌘" }
+    let names = ["\t": "⇥", "\u{19}": "⇥", " ": "Space"]
+    return text + (names[item.keyEquivalent] ?? item.keyEquivalent.uppercased())
+  }
 
   func item(_ name: String, _ args: [String: Any], title: String?, key: String,
             mods: NSEvent.ModifierFlags) -> NSMenuItem {
@@ -239,6 +259,7 @@ final class CommandMenuTarget: NSObject, NSMenuItemValidation {
     item.keyEquivalentModifierMask = mods
     item.target = self
     item.representedObject = Binding(name: name, args: args)
+    items.append(item)
     return item
   }
 

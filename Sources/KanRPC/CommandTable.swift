@@ -15,16 +15,21 @@ public struct CommandSpec: Sendable {
   public let params: [Param]
   /// Top-level CLI shortcut for the core loop (`kan open`).
   public let alias: String?
+  /// Offered to the person in the address bar's command list; false for
+  /// commands that return data for agents (lists, text, screenshots).
+  public let interactive: Bool
 
   public var group: String { String(name.split(separator: ".")[0]) }
   public var verb: String { String(name.split(separator: ".")[1]) }
 
-  init(_ name: String, _ title: String, _ summary: String, _ params: [Param] = [], alias: String? = nil) {
+  init(_ name: String, _ title: String, _ summary: String, _ params: [Param] = [], alias: String? = nil,
+       interactive: Bool = true) {
     self.name = name
     self.title = title
     self.summary = summary
     self.params = params
     self.alias = alias
+    self.interactive = interactive
   }
 }
 
@@ -61,31 +66,32 @@ public enum CommandTable {
     ("page", "the page in a tab: navigate, read, run script, capture"),
     ("devtools", "Chrome DevTools for a tab"),
     ("history", "visited pages, recorded in kan.db"),
+    ("omnibox", "the address bar's suggestions"),
     ("window", "the browser window"),
     ("cdp", "raw Chrome DevTools Protocol"),
   ]
 
   public static let all: [CommandSpec] = [
-    CommandSpec("app.info", "About Kan", "version, CDP port, whether Kan is the default browser"),
-    CommandSpec("app.commands", "All Commands", "this table: every command with its parameters"),
+    CommandSpec("app.info", "About Kan", "version, CDP port, whether Kan is the default browser", interactive: false),
+    CommandSpec("app.commands", "All Commands", "this table: every command with its parameters", interactive: false),
     CommandSpec("app.key", "Press Keys", "press a shortcut in Kan as a keyboard would",
-                [.positional("keys", "e.g. cmd+t, cmd+shift+t, cmd+opt+i")]),
+                [.positional("keys", "e.g. cmd+t, cmd+shift+t, cmd+opt+i")], interactive: false),
     CommandSpec("app.default-browser", "Make Kan the Default Browser",
                 "ask macOS to make Kan the default browser (the user confirms)"),
 
-    CommandSpec("tab.list", "List Tabs", "all tabs: id, url, title, state, active"),
+    CommandSpec("tab.list", "List Tabs", "all tabs: id, url, title, state, active", interactive: false),
     CommandSpec("tab.open", "New Tab", "open a tab next to the visible one; without url, a blank tab for typing",
                 [.positional("url", "address, file path or search words", required: false),
                  .option("background", "do not show it", kind: .bool)], alias: "open"),
     CommandSpec("tab.show", "Show Tab", "show a tab to the user",
-                [.positional("tab", "tab id", kind: .int)], alias: "show"),
+                [.positional("tab", "tab id", kind: .int)], alias: "show", interactive: false),
     CommandSpec("tab.close", "Close Tab", "close a tab",
                 [.positional("tab", "tab id (default: visible)", kind: .int, required: false)]),
     CommandSpec("tab.reopen", "Reopen Closed Tab", "reopen the most recently closed tab"),
     CommandSpec("tab.next", "Select Next Tab", "show the tab to the right"),
     CommandSpec("tab.previous", "Select Previous Tab", "show the tab to the left"),
     CommandSpec("tab.select", "Select Tab", "show the tab at a position (9 = last), as Cmd+1…9",
-                [.positional("index", "1-based position", kind: .int)]),
+                [.positional("index", "1-based position", kind: .int)], interactive: false),
     CommandSpec("tab.discard", "Discard Tab",
                 "free a background tab's renderer; it reloads when shown or used. Without tab: what memory "
                   + "pressure does, the least recently used tab not playing media, in a call or holding form "
@@ -93,7 +99,7 @@ public enum CommandTable {
                 [.positional("tab", "tab id", kind: .int, required: false)]),
 
     CommandSpec("page.goto", "Go To", "navigate to an address, file path or search words",
-                [.positional("url", "where to go"), .tab]),
+                [.positional("url", "where to go"), .tab], interactive: false),
     CommandSpec("page.back", "Back", "go back", [.tab]),
     CommandSpec("page.forward", "Forward", "go forward", [.tab]),
     CommandSpec("page.reload", "Reload This Page", "reload; also recovers a crashed tab",
@@ -101,19 +107,19 @@ public enum CommandTable {
     CommandSpec("page.stop", "Stop", "stop loading", [.tab]),
     CommandSpec("page.zoom", "Zoom", "page zoom, per site as in Chrome",
                 [.positional("zoom", "in, out or reset", kind: .choice(["in", "out", "reset"])), .tab]),
-    CommandSpec("page.text", "Page Text", "url, title and visible text", [.tab], alias: "text"),
+    CommandSpec("page.text", "Page Text", "url, title and visible text", [.tab], alias: "text", interactive: false),
     CommandSpec("page.eval", "Run JavaScript", "evaluate JavaScript; prints the JSON value (promises awaited)",
-                [.positional("expression", "JavaScript"), .tab]),
+                [.positional("expression", "JavaScript"), .tab], interactive: false),
     CommandSpec("page.shot", "Screenshot Page", "PNG of the page viewport (works for background tabs)",
-                [.positional("path", "output file"), .tab]),
-    CommandSpec("page.wait", "Wait", "keep waiting for an unresponsive page", [.tab]),
+                [.positional("path", "output file"), .tab], interactive: false),
+    CommandSpec("page.wait", "Wait", "keep waiting for an unresponsive page", [.tab], interactive: false),
     CommandSpec("page.kill", "End Page", "end an unresponsive page (it becomes crashed; reload to recover)", [.tab]),
     CommandSpec("page.source", "View Source", "the page's source in a new tab", [.tab]),
 
     CommandSpec("devtools.open", "Open DevTools", "open the tab's DevTools",
                 [.positional("side", "where: right, bottom, left or window",
-                             kind: .choice(["right", "bottom", "left", "window"]), required: false), .tab]),
-    CommandSpec("devtools.close", "Close DevTools", "close the tab's DevTools", [.tab]),
+                             kind: .choice(["right", "bottom", "left", "window"]), required: false), .tab], interactive: false),
+    CommandSpec("devtools.close", "Close DevTools", "close the tab's DevTools", [.tab], interactive: false),
     CommandSpec("devtools.toggle", "Developer Tools", "open or close the tab's DevTools", [.tab]),
     CommandSpec("devtools.inspect", "Inspect Elements", "DevTools on Elements with the element picker toggled", [.tab]),
     CommandSpec("devtools.console", "JavaScript Console", "DevTools on the Console panel", [.tab]),
@@ -124,18 +130,24 @@ public enum CommandTable {
                  .option("how", "typed, link, search, bookmark, form, external, back_forward, agent"),
                  .option("since", "from this time (Unix ms)", kind: .int),
                  .option("until", "before this time (Unix ms)", kind: .int),
-                 .option("limit", "at most this many (default 50)", kind: .int)]),
-    CommandSpec("history.stats", "History Stats", "page and visit counts per source"),
+                 .option("limit", "at most this many (default 50)", kind: .int)], interactive: false),
+    CommandSpec("history.delete", "Remove from History", "forget a page and all its visits",
+                [.positional("url", "the page's address")], interactive: false),
+    CommandSpec("history.stats", "History Stats", "page and visit counts per source", interactive: false),
     CommandSpec("history.import", "Import Chrome History", "import a Chrome profile's history; again adds only new visits",
-                [.positional("profile", "Chrome profile directory (default Default)", required: false)]),
+                [.positional("profile", "Chrome profile directory (default Default)", required: false)], interactive: false),
+
+    CommandSpec("omnibox.suggest", "Suggest", "what the address bar suggests for this text, ranked as shown: "
+                  + "inline completion and rows (address, search, open tab, command, history); start with > for commands",
+                [.positional("text", "what the person typed")], interactive: false),
 
     CommandSpec("window.shot", "Screenshot Window", "PNG of the whole Kan window as the user sees it",
-                [.positional("path", "output file")]),
+                [.positional("path", "output file")], interactive: false),
     CommandSpec("window.address", "Open Location…", "put the cursor in the address bar"),
 
     CommandSpec("cdp.call", "DevTools Protocol", "raw Chrome DevTools Protocol call",
                 [.positional("method", "e.g. Network.getCookies"),
-                 .positional("params", "JSON object", kind: .json, required: false), .tab]),
+                 .positional("params", "JSON object", kind: .json, required: false), .tab], interactive: false),
   ]
 
   public static let byName: [String: CommandSpec] = Dictionary(uniqueKeysWithValues: all.map { ($0.name, $0) })

@@ -10,6 +10,10 @@ enum Theme {
   static let hover = NSColor(name: nil) { appearance in
     isDark(appearance) ? NSColor(white: 1, alpha: 0.07) : NSColor(white: 0, alpha: 0.045)
   }
+  /// The selected row of a list, e.g. the address bar's dropdown.
+  static let selection = NSColor(name: nil) { appearance in
+    isDark(appearance) ? NSColor(white: 1, alpha: 0.11) : NSColor(white: 0, alpha: 0.07)
+  }
   static let separator = NSColor(name: nil) { appearance in
     isDark(appearance) ? NSColor(white: 1, alpha: 0.12) : NSColor(white: 0, alpha: 0.12)
   }
