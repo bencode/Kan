@@ -31,9 +31,10 @@ For daily use, install a copy so development builds never touch the Kan you brow
 
 ```sh
 scripts/install.sh         # copies build/Kan.app to ~/Applications/Kan.app
+scripts/install.sh --no-restart   # refuse instead of quitting a running Kan
 ```
 
-A running Kan keeps working through `bundle.sh` and `install.sh`; quit and reopen it to switch versions. Open tabs are restored on every launch (URLs passed on the command line open as extra tabs), and logins live in the Chromium profile. Only the active tab loads at launch; the others load when shown. Background tabs idle for 30 minutes, or any background tab when macOS reports memory pressure, are discarded and reload when shown.
+A running development build keeps working through `bundle.sh`. If the installed Kan is running, `install.sh` quits it cleanly (as Cmd+Q does, so tabs are saved), installs the new version and reopens it. Open tabs are restored on every launch (URLs passed on the command line open as extra tabs), and logins live in the Chromium profile. Only the active tab loads at launch; the others load when shown. Background tabs idle for 30 minutes, or any background tab when macOS reports memory pressure, are discarded and reload when shown.
 
 To run a development instance next to it, give it its own data directory and CDP port:
 

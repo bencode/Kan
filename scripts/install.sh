@@ -1,21 +1,55 @@
 #!/bin/bash
 # Install build/Kan.app to ~/Applications/Kan.app for daily use.
-# Development builds then never touch the copy you browse with. A running Kan
-# keeps working (the old bundle is moved aside, not deleted); quit and reopen
-# it to switch to the new version. Tabs and logins carry over.
+# Development builds then never touch the copy you browse with.
+#
+# If the installed Kan is running, it is quit first (the same clean quit as
+# Cmd+Q: tabs are saved), then the new version is installed and reopened.
+# Tabs and logins carry over. Replacing the bundle under a running Kan is
+# avoided on purpose: Chromium starts helper processes from the bundle on
+# demand, so a running old Kan would launch new helpers.
+#   --no-restart   install only if Kan is not running; never quit it
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$ROOT/build/Kan.app"
 DEST_DIR="${KAN_INSTALL_DIR:-$HOME/Applications}"
 DEST="$DEST_DIR/Kan.app"
+RESTART=1
+[[ "${1:-}" == "--no-restart" ]] && RESTART=0
 
 [[ -d "$SRC" ]] || { echo "no $SRC; run scripts/bundle.sh first" >&2; exit 1; }
+
+# Only the installed copy's main process, not dev builds or helpers.
+running() { pgrep -f "^$DEST/Contents/MacOS/Kan( |\$)" || true; }
+
+WAS_RUNNING=0
+PIDS="$(running)"
+if [[ -n "$PIDS" ]]; then
+  if [[ $RESTART == 0 ]]; then
+    echo "Kan is running; quit it first, or run without --no-restart" >&2
+    exit 1
+  fi
+  WAS_RUNNING=1
+  echo "quitting Kan…"
+  kill -TERM $PIDS   # handled like Cmd+Q: saves tabs, closes pages, exits
+  for _ in $(seq 1 100); do
+    [[ -z "$(running)" ]] && break
+    sleep 0.1
+  done
+  if [[ -n "$(running)" ]]; then
+    echo "Kan did not quit within 10 s; nothing installed" >&2
+    exit 1
+  fi
+fi
+
 mkdir -p "$DEST_DIR"
 rm -rf "$DEST_DIR/.Kan.app.new" "$DEST_DIR/.Kan.app.old"
 ditto "$SRC" "$DEST_DIR/.Kan.app.new"
 [[ -d "$DEST" ]] && mv "$DEST" "$DEST_DIR/.Kan.app.old"
 mv "$DEST_DIR/.Kan.app.new" "$DEST"
+rm -rf "$DEST_DIR/.Kan.app.old"
 echo "installed $DEST"
-if pgrep -f "$DEST/Contents/MacOS/Kan" >/dev/null || pgrep -f "Kan.app/Contents/MacOS/Kan" >/dev/null; then
-  echo "Kan is running: quit it (Cmd+Q) and open $DEST to use the new version."
+
+if [[ $WAS_RUNNING == 1 ]]; then
+  open "$DEST"
+  echo "reopened Kan"
 fi
