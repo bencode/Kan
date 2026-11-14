@@ -72,9 +72,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
       i.target = target
       return i
     }
+    /// Works by its shortcut without being listed, as in Chrome.
+    func hidden(_ item: NSMenuItem) -> NSMenuItem {
+      item.isHidden = true
+      item.allowsKeyEquivalentWhenHidden = true
+      return item
+    }
+    // Laid out like Chrome's menus (placement, grouping, names, shortcuts),
+    // with only what Kan has.
     let w = window!
     submenu("Kan", [
       item("Hide Kan", #selector(NSApplication.hide(_:)), "h"),
+      item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
+      item("Show All", #selector(NSApplication.unhideAllApplications(_:)), ""),
       .separator(),
       item("Quit Kan", #selector(NSApplication.terminate(_:)), "q"),
     ])
@@ -82,6 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
       item("New Tab", #selector(BrowserWindowController.newTab(_:)), "t", target: w),
       item("Reopen Closed Tab", #selector(BrowserWindowController.reopenClosedTab(_:)), "T", target: w),
       item("Open Location…", #selector(BrowserWindowController.focusAddress(_:)), "l", target: w),
+      .separator(),
       item("Close Tab", #selector(BrowserWindowController.closeTab(_:)), "w", target: w),
     ])
     submenu("Edit", [
@@ -93,31 +104,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
       item("Paste", #selector(NSText.paste(_:)), "v"),
       item("Select All", #selector(NSText.selectAll(_:)), "a"),
     ])
+    let developer = NSMenuItem(title: "Developer", action: nil, keyEquivalent: "")
+    developer.submenu = NSMenu(title: "Developer")
+    [item("View Source", #selector(BrowserWindowController.viewSource(_:)), "u", [.command, .option], target: w),
+     item("Developer Tools", #selector(BrowserWindowController.toggleDevTools(_:)), "i", [.command, .option], target: w),
+     item("Inspect Elements", #selector(BrowserWindowController.inspectElements(_:)), "c", [.command, .option], target: w),
+     item("JavaScript Console", #selector(BrowserWindowController.showJavaScriptConsole(_:)), "j", [.command, .option],
+          target: w)].forEach { developer.submenu?.addItem($0) }
     submenu("View", [
-      item("Reload", #selector(BrowserWindowController.reload(_:)), "r", target: w),
+      item("Stop", #selector(BrowserWindowController.stopLoading(_:)), ".", target: w),
+      hidden(item("Reload This Page", #selector(BrowserWindowController.reload(_:)), "r", target: w)),
+      item("Force Reload This Page", #selector(BrowserWindowController.forceReload(_:)), "R", target: w),
       .separator(),
-      item("Developer Tools", #selector(BrowserWindowController.toggleDevTools(_:)), "i", [.command, .option], target: w),
-      item("Dock DevTools Right", #selector(BrowserWindowController.dockDevToolsRight(_:)), "", target: w),
-      item("Dock DevTools Bottom", #selector(BrowserWindowController.dockDevToolsBottom(_:)), "", target: w),
-      item("Dock DevTools Left", #selector(BrowserWindowController.dockDevToolsLeft(_:)), "", target: w),
-      item("DevTools in Separate Window", #selector(BrowserWindowController.undockDevTools(_:)), "", target: w),
-      item("Switch DevTools Dock Side", #selector(BrowserWindowController.toggleDevToolsDockSide(_:)), "D", target: w),
+      item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
+      .separator(),
+      developer,
     ])
     submenu("History", [
       item("Back", #selector(BrowserWindowController.goBack(_:)), "[", target: w),
       item("Forward", #selector(BrowserWindowController.goForward(_:)), "]", target: w),
     ])
     var tabItems = [
-      item("Next Tab", #selector(BrowserWindowController.nextTab(_:)), "}", target: w),
-      item("Previous Tab", #selector(BrowserWindowController.previousTab(_:)), "{", target: w),
-      .separator(),
+      item("Select Next Tab", #selector(BrowserWindowController.nextTab(_:)), "\t", .control, target: w),
+      item("Select Previous Tab", #selector(BrowserWindowController.previousTab(_:)), "\u{19}",
+           [.control, .shift], target: w),
+      // Chrome's other tab shortcuts, which it also does not list.
+      hidden(item("Select Next Tab", #selector(BrowserWindowController.nextTab(_:)), "}", target: w)),
+      hidden(item("Select Previous Tab", #selector(BrowserWindowController.previousTab(_:)), "{", target: w)),
+      hidden(item("Select Next Tab", #selector(BrowserWindowController.nextTab(_:)),
+                  String(UnicodeScalar(NSRightArrowFunctionKey)!), [.command, .option], target: w)),
+      hidden(item("Select Previous Tab", #selector(BrowserWindowController.previousTab(_:)),
+                  String(UnicodeScalar(NSLeftArrowFunctionKey)!), [.command, .option], target: w)),
     ]
+    // Cmd+1...9 work without being listed, as in Chrome.
     for n in 1...9 {
       let i = item("Tab \(n)", #selector(BrowserWindowController.selectNumberedTab(_:)), "\(n)", target: w)
       i.tag = n
-      tabItems.append(i)
+      tabItems.append(hidden(i))
     }
     submenu("Tab", tabItems)
+    let windowItems = [
+      item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
+      item("Zoom", #selector(NSWindow.performZoom(_:)), ""),
+      .separator(),
+      item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:)), ""),
+    ]
+    submenu("Window", windowItems)
+    NSApp.windowsMenu = main.items.last?.submenu
     return main
   }
 }

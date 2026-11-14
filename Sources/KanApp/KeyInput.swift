@@ -59,7 +59,9 @@ enum KeyInput {
     }
     // A real keyboard reports the shifted character in both fields; AppKit
     // matches menu key equivalents against it.
-    if flags.contains(.shift), chars.count == 1, let c = chars.first {
+    if flags.contains(.shift), chars == "\t" {
+      chars = "\u{19}"  // Shift+Tab reports the back-tab character
+    } else if flags.contains(.shift), chars.count == 1, let c = chars.first {
       chars = shifted[c].map(String.init) ?? chars.uppercased()
     }
     let shown = chars

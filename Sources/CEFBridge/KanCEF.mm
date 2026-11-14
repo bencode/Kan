@@ -7,6 +7,7 @@
 #include "include/cef_browser.h"
 #include "include/cef_client.h"
 #include "include/cef_devtools_message_observer.h"
+#include "include/cef_navigation_entry.h"
 #include "include/wrapper/cef_library_loader.h"
 
 @interface KanApplication () <CefAppProtocol> {
@@ -165,7 +166,11 @@ class KanClient : public CefClient,
   }
   void OnAddressChange(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                        const CefString &url) override {
-    if (frame->IsMain()) [owner_ updateURL:ToNS(url)];
+    if (!frame->IsMain()) return;
+    // The display URL keeps prefixes the frame URL drops, e.g. view-source:.
+    CefRefPtr<CefNavigationEntry> entry = browser->GetHost()->GetVisibleNavigationEntry();
+    CefString display = entry ? entry->GetDisplayURL() : CefString();
+    [owner_ updateURL:ToNS(display.empty() ? url : display)];
   }
   void OnFaviconURLChange(CefRefPtr<CefBrowser> browser,
                           const std::vector<CefString> &icon_urls) override {
@@ -558,6 +563,10 @@ class KanFaviconCallback : public CefDownloadImageCallback {
 }
 - (void)reload {
   if (browser_) browser_->Reload();
+  else [self ensureLoaded];
+}
+- (void)reloadIgnoringCache {
+  if (browser_) browser_->ReloadIgnoreCache();
   else [self ensureLoaded];
 }
 - (void)stop {

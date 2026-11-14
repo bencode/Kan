@@ -70,7 +70,7 @@ Page calls never hang: they fail when the tab's renderer process dies and time o
 
 The protocol is one JSON object per line: `{"id":1,"method":"tabs.list","params":{}}`. Every feature is added to the RPC surface first; the CLI and any UI are clients of it.
 
-DevTools (Cmd+Opt+I) docks right of, below or left of the page, or opens in a separate window, as in Chrome: use Dock side in DevTools' own menu, the View menu, or Cmd+Shift+D to switch back to the previous side. Every tab has its own DevTools. CEF's built-in DevTools cannot be embedded in a window it does not own, so Kan loads the DevTools frontend served by its CDP port in a regular browser view, the way remote debugging works. In that mode the frontend's host object is a stub; Kan wraps its dock and close calls and reports them back through a CDP binding.
+Menus and shortcuts follow Chrome's for every feature Kan shares with it. DevTools (View > Developer: Cmd+Opt+I, Inspect Elements Cmd+Opt+C, JavaScript Console Cmd+Opt+J, View Source Cmd+Opt+U) docks right of, below or left of the page, or opens in a separate window: use Dock side in DevTools' own menu, or Cmd+Shift+D inside DevTools to switch back to the previous side. Every tab has its own DevTools. CEF's built-in DevTools cannot be embedded in a window it does not own, so Kan loads the DevTools frontend served by its CDP port in a regular browser view, the way remote debugging works. In that mode the frontend's host object is a stub; Kan wraps its dock and close calls and reports them back through a CDP binding.
 
 Kan also exposes a standard CDP endpoint on `127.0.0.1:9333` (`--cdp-port=N` to change), so tools such as Playwright or agent-browser can attach with `connectOverCDP`.
 

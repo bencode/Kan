@@ -90,7 +90,16 @@ final class DevToolsDock: NSObject, NSWindowDelegate {
     sideConstraints = []
     sizeConstraint = nil
     // Move the host into the window or back into the browser window. The CEF
-    // views inside keep running.
+    // views inside keep running. Moving a view drops keyboard focus, so put it
+    // back if DevTools had it (Chrome keeps DevTools focused across docking).
+    let focused = host.window?.firstResponder as? NSView
+    let hadFocus = focused?.isDescendant(of: host) == true
+    defer {
+      if hadFocus, let focused, let window = focused.window {
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(focused)
+      }
+    }
     host.removeFromSuperview()
     if side == .window {
       host.translatesAutoresizingMaskIntoConstraints = true

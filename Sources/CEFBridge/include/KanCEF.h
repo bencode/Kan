@@ -89,6 +89,8 @@ typedef void (^KanDevToolsCompletion)(BOOL success, NSString *json);
 - (void)goBack;
 - (void)goForward;
 - (void)reload;
+/// Reload bypassing the cache (Force Reload, Shift+Cmd+R).
+- (void)reloadIgnoringCache;
 - (void)stop;
 /// The CEF view showing the page, once the browser exists.
 @property(nonatomic, readonly, nullable) NSView *view;

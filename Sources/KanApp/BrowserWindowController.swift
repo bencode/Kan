@@ -72,7 +72,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   private let devTools = DevToolsDock()
   private lazy var backButton = IconButton(symbol: "chevron.left", label: "Back", target: self, action: #selector(goBack(_:)))
   private lazy var forwardButton = IconButton(symbol: "chevron.right", label: "Forward", target: self, action: #selector(goForward(_:)))
-  private lazy var reloadButton = IconButton(symbol: "arrow.clockwise", label: "Reload", target: self, action: #selector(reload(_:)))
+  private lazy var reloadButton = IconButton(symbol: "arrow.clockwise", label: "Reload", target: self, action: #selector(reloadOrStop(_:)))
   private let address = AddressBar()
   private let crashedView = CrashedView()
   private let unresponsiveBar = UnresponsiveBar()
@@ -422,9 +422,38 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     if let tab = activeTab { close(tab: tab) }
   }
 
-  @objc func reload(_ sender: Any?) {
+  /// The toolbar button: Stop while loading, else Reload.
+  @objc func reloadOrStop(_ sender: Any?) {
     guard let browser = activeTab?.browser else { return }
     browser.loading ? browser.stop() : browser.reload()
+  }
+
+  @objc func reload(_ sender: Any?) { activeTab?.browser.reload() }
+  @objc func forceReload(_ sender: Any?) { activeTab?.browser.reloadIgnoringCache() }
+  @objc func stopLoading(_ sender: Any?) { activeTab?.browser.stop() }
+
+  /// View Source (Opt+Cmd+U): the page's source in a new tab, as in Chrome.
+  @objc func viewSource(_ sender: Any?) {
+    guard let tab = activeTab, case let url = tab.browser.url, !url.isEmpty, !url.hasPrefix("view-source:") else { return }
+    openTab(url: "view-source:" + url, foreground: true, after: tab)
+  }
+
+  /// Inspect Elements (Opt+Cmd+C): DevTools on Elements with the element
+  /// picker toggled, as in Chrome.
+  @objc func inspectElements(_ sender: Any?) {
+    guard let tab = activeTab else { return }
+    runInDevTools(tab, """
+      async UI => {
+        await UI.ViewManager.ViewManager.instance().showView('elements');
+        await UI.ActionRegistry.ActionRegistry.instance().getAction('elements.toggle-element-search').execute();
+      }
+      """)
+  }
+
+  /// JavaScript Console (Opt+Cmd+J): DevTools on the Console panel.
+  @objc func showJavaScriptConsole(_ sender: Any?) {
+    guard let tab = activeTab else { return }
+    runInDevTools(tab, "UI => UI.ViewManager.ViewManager.instance().showView('console')")
   }
 
   @objc func goBack(_ sender: Any?) { activeTab?.browser.goBack() }
@@ -441,7 +470,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   /// Alloy style, which embedding requires), so Kan loads the DevTools frontend
   /// served by its CDP port in a regular browser and points it at the tab's
   /// target, the way remote debugging works.
-  func setDevTools(_ tab: Tab, open: Bool) {
+  func setDevTools(_ tab: Tab, open: Bool, then action: String? = nil) {
     guard open else {
       tab.devtools?.close()
       tab.devtools = nil
@@ -469,7 +498,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
       devtools.devToolsMethod("Page.enable", params: nil, timeout: 10) { _, _ in }
       devtools.devToolsMethod("Runtime.enable", params: nil, timeout: 10) { _, _ in }
       devtools.devToolsMethod("Runtime.addBinding", params: "{\"name\": \"kanDevTools\"}", timeout: 10) { _, _ in }
-      let script = Self.devToolsFrontendSetup(side: self.devTools.side)
+      let script = Self.devToolsFrontendSetup(side: self.devTools.side, action: action)
       devtools.devToolsMethod("Page.addScriptToEvaluateOnNewDocument",
                               params: "{\"source\": \(Self.jsonString(script))}", timeout: 10) { [weak devtools] _, _ in
         devtools?.loadURL(url)
@@ -489,15 +518,43 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   /// It also seeds the frontend's settings: the current side, and the
   /// screencast pane off (a remote frontend assumes the page is on another
   /// device; in Kan the page is right beside it).
-  private static func devToolsFrontendSetup(side: DevToolsDock.Side) -> String {
+  /// Open the tab's DevTools if needed, then run `action` (a JS function of
+  /// the frontend's UI module) once the frontend is ready.
+  func runInDevTools(_ tab: Tab, _ action: String) {
+    if let devtools = tab.devtools {
+      let expression = "(\(Self.devToolsRun))(\(action))"
+      devtools.devToolsMethod("Runtime.evaluate", params: "{\"expression\": \(Self.jsonString(expression))}",
+                              timeout: 10) { _, _ in }
+      devtools.focus()
+    } else {
+      setDevTools(tab, open: true, then: action)
+    }
+  }
+
+  /// Calls `f(UI)` once the frontend's main view exists, retrying while its
+  /// panels are still registering (up to 10 s).
+  private static let devToolsRun = """
+    async f => {
+      for (let i = 0; i < 100; i++) {
+        try {
+          const UI = await import('/devtools/ui/legacy/legacy.js');
+          if (UI.InspectorView.InspectorView.maybeGetInspectorViewInstance()) return await f(UI);
+        } catch (e) {}
+        await new Promise(r => setTimeout(r, 100));
+      }
+    }
+    """
+
+  private static func devToolsFrontendSetup(side: DevToolsDock.Side, action: String?) -> String {
     """
     (() => {
-      // Seed on the first load only: a reload of this frontend (Cmd+R in
-      // DevTools) keeps whatever side was chosen since.
+      // Seed (and run the action DevTools was opened for) on the first load
+      // only: a reload of this frontend keeps whatever was chosen since.
       if (!sessionStorage.getItem('kanSeeded')) {
         sessionStorage.setItem('kanSeeded', '1');
         localStorage.setItem('screencast-enabled', 'false');
         localStorage.setItem('currentDockState', JSON.stringify('\(side.frontendName)'));
+        \(action.map { "(\(devToolsRun))(\($0));" } ?? "")
       }
       const send = message => globalThis.kanDevTools && globalThis.kanDevTools(JSON.stringify(message));
       let host;
@@ -551,19 +608,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     syncFrontendDockSide()
   }
 
-  @objc func dockDevToolsRight(_ sender: Any?) { setDevToolsSide(.right) }
-  @objc func dockDevToolsBottom(_ sender: Any?) { setDevToolsSide(.bottom) }
-  @objc func dockDevToolsLeft(_ sender: Any?) { setDevToolsSide(.left) }
-  @objc func undockDevTools(_ sender: Any?) { setDevToolsSide(.window) }
-  /// Cmd+Shift+D. The frontend decides the next side with Chrome's own rule
-  /// (back to the previous side) and reports it like any other dock change,
-  /// so this and the shortcut inside DevTools behave the same.
-  @objc func toggleDevToolsDockSide(_ sender: Any?) {
-    let expression = "import('/devtools/ui/legacy/legacy.js').then(UI => UI.DockController.DockController.instance().toggleDockSide())"
-    activeTab?.devtools?.devToolsMethod("Runtime.evaluate", params: "{\"expression\": \(Self.jsonString(expression))}",
-                                        timeout: 10) { _, _ in }
-  }
-
   private static func jsonString(_ text: String) -> String {
     let data = try? JSONSerialization.data(withJSONObject: [text], options: [])
     return data.flatMap { String(data: $0, encoding: .utf8) }.map { String($0.dropFirst().dropLast()) } ?? "\"\""
@@ -591,16 +635,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 }
 
 extension BrowserWindowController: NSMenuItemValidation {
+  /// Greyed out when they would do nothing, as in Chrome.
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
-    let sides: [Selector: DevToolsDock.Side] = [
-      #selector(dockDevToolsRight(_:)): .right,
-      #selector(dockDevToolsBottom(_:)): .bottom,
-      #selector(dockDevToolsLeft(_:)): .left,
-      #selector(undockDevTools(_:)): .window,
-    ]
-    if let action = item.action, let side = sides[action] { item.state = devToolsSide == side ? .on : .off }
-    if item.action == #selector(toggleDevToolsDockSide(_:)) { return activeTab?.devtools != nil }
-    return true
+    switch item.action {
+    case #selector(stopLoading(_:)): return activeTab?.browser.loading == true
+    case #selector(viewSource(_:)): return !(activeTab?.browser.url.isEmpty ?? true)
+    default: return true
+    }
   }
 }
 
