@@ -1,4 +1,5 @@
 import AppKit
+import KanRPC
 import CEFBridge
 
 final class Tab {
@@ -86,7 +87,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     window.backgroundColor = Theme.chrome
     window.title = "Kan"
     window.minSize = NSSize(width: 560, height: 360)
-    window.setFrameAutosaveName("KanMainWindow")
+    window.setFrameAutosaveName("KanMainWindow" + KanRPC.instanceTag)
     super.init(window: window)
     window.delegate = self
     buildLayout(in: window.contentView!)
@@ -486,7 +487,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
             let info = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any],
             let id = (info["targetInfo"] as? [String: Any])?["targetId"] as? String else { return }
       let port = Int(cdpPort)
-      let url = "http://127.0.0.1:\(port)/devtools/inspector.html?ws=127.0.0.1:\(port)/devtools/page/\(id)&can_dock=true"
+      let url = "http://127.0.0.1:\(port)/devtools/devtools_app.html?ws=127.0.0.1:\(port)/devtools/page/\(id)&can_dock=true"
       // Start blank so the setup below is in place before the frontend's
       // first script runs, then load the frontend.
       let devtools = KanBrowser(parent: self.devTools.host, url: "about:blank")
@@ -515,9 +516,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   /// closeWindow (the toolbar's close button) to report to Kan through the
   /// `kanDevTools` CDP binding, so DevTools' own controls move Kan's dock.
   ///
-  /// It also seeds the frontend's settings: the current side, and the
-  /// screencast pane off (a remote frontend assumes the page is on another
-  /// device; in Kan the page is right beside it).
+  /// It also seeds the frontend's dock side setting with Kan's.
   /// Open the tab's DevTools if needed, then run `action` (a JS function of
   /// the frontend's UI module) once the frontend is ready.
   func runInDevTools(_ tab: Tab, _ action: String) {
@@ -552,10 +551,23 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
       // only: a reload of this frontend keeps whatever was chosen since.
       if (!sessionStorage.getItem('kanSeeded')) {
         sessionStorage.setItem('kanSeeded', '1');
-        localStorage.setItem('screencast-enabled', 'false');
         localStorage.setItem('currentDockState', JSON.stringify('\(side.frontendName)'));
         \(action.map { "(\(devToolsRun))(\($0));" } ?? "")
       }
+      // Docked, Chrome gives DevTools the whole tab area and the frontend
+      // leaves a hole where Chrome places the page (AdvancedApp's root split).
+      // Kan places the page beside DevTools itself, so DevTools always fills
+      // its own view, as it does undocked. Undocking would also open a
+      // device-mode toolbox window, which Kan does not use.
+      import('/devtools/panels/emulation/emulation.js').then(() => {
+        const App = globalThis.Emulation.AdvancedApp.prototype;
+        App.updateForDocked = App.updateForUndocked;
+        App.openToolboxWindow = () => {};
+        try {
+          const app = globalThis.Emulation.AdvancedApp.instance();
+          if (app.rootSplitWidget) app.updateForUndocked();
+        } catch (e) {}  // not created yet; the patched methods apply when it is
+      });
       const send = message => globalThis.kanDevTools && globalThis.kanDevTools(JSON.stringify(message));
       let host;
       Object.defineProperty(globalThis, 'InspectorFrontendHost', {

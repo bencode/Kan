@@ -23,6 +23,19 @@ public enum KanRPC {
       .appendingPathComponent("Library/Application Support/Kan", isDirectory: true)
   }
 
+  /// Empty for the everyday Kan; for a `$KAN_HOME` instance, a stable tag
+  /// derived from that path. All builds share one bundle identifier, so this
+  /// keeps a development instance's preferences apart.
+  public static var instanceTag: String {
+    guard let home = ProcessInfo.processInfo.environment["KAN_HOME"], !home.isEmpty else { return "" }
+    return "-" + String(home.map { $0.isLetter || $0.isNumber ? $0 : "-" })
+  }
+
+  /// Kan's preferences (DevTools side and sizes), per instance.
+  /// UserDefaults is thread-safe.
+  nonisolated(unsafe) public static let defaults: UserDefaults =
+    instanceTag.isEmpty ? .standard : UserDefaults(suiteName: "dev.kan.browser" + instanceTag) ?? .standard
+
   public static func encode(_ object: Any) -> Data {
     var data = (try? JSONSerialization.data(withJSONObject: object, options: [.fragmentsAllowed])) ?? Data("null".utf8)
     data.append(0x0A)

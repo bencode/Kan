@@ -1,4 +1,5 @@
 import AppKit
+import KanRPC
 
 /// Where DevTools appear: right of, below or left of the page, or in a
 /// separate window, as in Chrome. `host` holds every tab's DevTools view (the
@@ -37,15 +38,15 @@ final class DevToolsDock: NSObject, NSWindowDelegate {
   /// can move into it before the window first appears.
   private let windowContent = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 680))
 
-  private(set) var side: Side = Side(rawValue: UserDefaults.standard.string(forKey: "DevToolsSide") ?? "") ?? .right
+  private(set) var side: Side = Side(rawValue: KanRPC.defaults.string(forKey: "DevToolsSide") ?? "") ?? .right
 
   private func size(for side: Side) -> CGFloat {
-    let saved = UserDefaults.standard.double(forKey: "DevToolsSize.\(side.rawValue)")
+    let saved = KanRPC.defaults.double(forKey: "DevToolsSize.\(side.rawValue)")
     return saved > 0 ? CGFloat(saved) : (side == .bottom ? 320 : 480)
   }
 
   private func setSize(_ value: CGFloat, for side: Side) {
-    UserDefaults.standard.set(Double(value), forKey: "DevToolsSize.\(side.rawValue)")
+    KanRPC.defaults.set(Double(value), forKey: "DevToolsSize.\(side.rawValue)")
   }
 
   /// `page` must be pinned at top by the caller; the dock pins its other edges.
@@ -74,7 +75,7 @@ final class DevToolsDock: NSObject, NSWindowDelegate {
   func setSide(_ side: Side) {
     guard side != self.side else { return }
     self.side = side
-    UserDefaults.standard.set(side.rawValue, forKey: "DevToolsSide")
+    KanRPC.defaults.set(side.rawValue, forKey: "DevToolsSide")
     applySide()
   }
 
@@ -212,11 +213,11 @@ final class DevToolsDock: NSObject, NSWindowDelegate {
       w.contentView = windowContent
       w.minSize = NSSize(width: 400, height: 300)
       w.delegate = self
-      if !w.setFrameUsingName("KanDevToolsWindow"), let main = page?.window {
+      if !w.setFrameUsingName("KanDevToolsWindow" + KanRPC.instanceTag), let main = page?.window {
         // First time: beside the browser window's top-right corner.
         w.setFrameTopLeftPoint(NSPoint(x: main.frame.maxX - 920, y: main.frame.maxY - 60))
       }
-      w.setFrameAutosaveName("KanDevToolsWindow")
+      w.setFrameAutosaveName("KanDevToolsWindow" + KanRPC.instanceTag)
       window = w
     }
     window?.orderFront(nil)
