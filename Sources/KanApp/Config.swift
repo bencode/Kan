@@ -67,8 +67,8 @@ final class Config {
   private var name: String { (path as NSString).lastPathComponent }
 
   /// JSONSerialization reports a character offset; people and agents
-  /// need a line.
-  private static func describe(_ error: Error, in data: Data) -> String {
+  /// need a line. Also used for plugin manifests.
+  static func describe(_ error: Error, in data: Data) -> String {
     let info = (error as NSError).userInfo
     let reason = (info["NSDebugDescription"] as? String) ?? error.localizedDescription
     guard !reason.contains("line"), let offset = info["NSJSONSerializationErrorIndex"] as? Int else { return reason }

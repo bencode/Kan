@@ -84,6 +84,10 @@ public enum CommandTable {
                 "version, CDP port, default browser, library (the folder for files worth keeping)", interactive: false),
     CommandSpec("app.config", "Settings", "the settings file (path, values, any error); edit it to change settings",
                 interactive: false),
+    CommandSpec("app.plugins", "Plugins",
+                "plugins: folders with index.html and manifest.json ({name, version, description?, icon?}) "
+                  + "in `directory`, shown at kan://<folder name>/; their pages can run any command with "
+                  + "kan.call(method, params)", interactive: false),
     CommandSpec("app.commands", "All Commands", "this table: every command with its parameters", interactive: false),
     CommandSpec("app.key", "Press Keys", "press a shortcut in Kan as a keyboard would",
                 [.positional("keys", "e.g. cmd+t, cmd+shift+t, cmd+opt+i")], interactive: false),

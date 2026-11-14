@@ -26,6 +26,17 @@ signal(SIGTERM, SIG_IGN)
 let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
 termSource.setEventHandler { NSApp.terminate(nil) }
 termSource.resume()
+// kan://<plugin>/<path>: a file in the plugin's folder, or why there is none.
+KanCEF.setPluginResolver { plugin, path, found in
+  do {
+    let file = try Plugins.resolve(plugin, path)
+    found.pointee = true
+    return file.path
+  } catch {
+    found.pointee = false
+    return "\(error)"
+  }
+}
 guard KanCEF.start(withRemoteDebuggingPort: cdpPort, cachePath: profile.path) else {
   exit(1)
 }

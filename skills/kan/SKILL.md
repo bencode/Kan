@@ -8,7 +8,7 @@ description: Drive the Kan browser the user has open. Use for anything about the
 `kan <group> <verb>` controls the running Kan browser. Output is JSON.
 
 ```text
-app       info config commands key default-browser
+app       info config plugins commands key default-browser
 tab       list open show close reopen next previous select move search discard
 page      goto back forward reload stop zoom text eval shot wait kill source
 group     list create add remove move rename color collapse expand ungroup close
@@ -23,3 +23,4 @@ cdp       call
 - `--tab N` targets a tab (default: the one the user sees). Set `KAN_AGENT=<your name>`: pages you open are recorded as yours.
 - Open local files by path (`kan open report.html`). After editing a file the user has open, `kan page reload --tab N`. Keep files worth keeping in the `library` folder from `kan app info`.
 - Open tabs with `--background`; the visible tab belongs to the user.
+- Plugins are pages that drive Kan: a folder with `index.html` and `manifest.json` in the `directory` from `kan app plugins`, opened at `kan://<folder>/`, where `await kan.call("<group>.<verb>", {params})` runs any command.

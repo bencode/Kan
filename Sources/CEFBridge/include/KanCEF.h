@@ -51,9 +51,22 @@ typedef NS_ENUM(NSInteger, KanPageState) {
 /// same-document ones). `transition` is Chromium's page transition: core
 /// type in the low byte (link, typed, reload…), qualifier flags above.
 - (void)browser:(KanBrowser *)browser didNavigateTo:(NSString *)url transition:(uint32_t)transition;
+/// A plugin page (kan://<plugin>/…, main frame) called `kan.call`. `request`
+/// is the JSON `{"method": …, "params": {…}}`; reply exactly once with the
+/// result as JSON, or success NO and an error message.
+- (void)browser:(KanBrowser *)browser
+     pluginCall:(NSString *)request
+           from:(NSString *)plugin
+          reply:(void (^)(BOOL success, NSString *result))reply;
 @end
 
+/// Where kan://<plugin>/<path> comes from: the file to serve (found YES), or
+/// a message saying why there is none (found NO). Called on CEF's IO thread.
+typedef NSString *_Nonnull (^KanPluginResolver)(NSString *plugin, NSString *path, BOOL *found);
+
 @interface KanCEF : NSObject
+/// Set before start: serves kan:// URLs (Kan plugins).
++ (void)setPluginResolver:(KanPluginResolver)resolver;
 + (BOOL)startWithRemoteDebuggingPort:(int)port cachePath:(NSString *)cachePath;
 /// Number of CEF browsers that exist (created and not yet closed).
 + (NSInteger)liveBrowserCount;

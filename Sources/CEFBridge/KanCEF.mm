@@ -9,7 +9,11 @@
 #include "include/cef_client.h"
 #include "include/cef_devtools_message_observer.h"
 #include "include/cef_navigation_entry.h"
+#include "include/cef_parser.h"
+#include "include/cef_scheme.h"
 #include "include/wrapper/cef_library_loader.h"
+#include "include/wrapper/cef_message_router.h"
+#include "include/wrapper/cef_stream_resource_handler.h"
 
 @interface KanApplication () <CefAppProtocol> {
   BOOL handlingSendEvent_;
@@ -69,6 +73,120 @@ NSString *ErrorJSON(NSString *message) {
   return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
 }
 
+// MARK: Plugins (kan://<plugin>/…)
+
+KanPluginResolver g_pluginResolver = nil;
+
+bool IsPluginURL(const std::string &url) { return url.rfind("kan://", 0) == 0; }
+
+/// "kan://<plugin>" for a plugin URL, "" otherwise.
+std::string PluginOrigin(const std::string &url) {
+  if (!IsPluginURL(url)) return "";
+  size_t end = url.find_first_of("/?#", 6);
+  return url.substr(0, end);
+}
+
+/// The plugin's id: the URL's host.
+NSString *PluginId(const std::string &url) {
+  std::string origin = PluginOrigin(url);
+  return origin.empty() ? @"" : [NSString stringWithUTF8String:origin.substr(6).c_str()] ?: @"";
+}
+
+/// kanQuery is the message router's function, defined on plugin pages only
+/// (KanHelper); keep in step with KanHelper/main.cc.
+CefMessageRouterConfig RouterConfig() {
+  CefMessageRouterConfig config;
+  config.js_query_function = "kanQuery";
+  config.js_cancel_function = "kanQueryCancel";
+  return config;
+}
+
+/// Whether a page may open a plugin page. As Chrome keeps web pages away
+/// from chrome:// pages: the person (address bar, Kan itself), back/forward
+/// and plugin pages may; links, forms, redirects and scripts on web pages
+/// may not, since a plugin page can run any Kan command.
+bool MayOpenPlugin(const std::string &opener, cef_transition_type_t transition, bool is_redirect) {
+  if (IsPluginURL(opener)) return true;
+  if (is_redirect) return false;
+  if (transition & TT_FORWARD_BACK_FLAG) return true;
+  return (transition & TT_SOURCE_MASK) == TT_EXPLICIT;
+}
+
+CefRefPtr<CefResourceHandler> PlainResponse(int status, const std::string &text) {
+  return new CefStreamResourceHandler(status, status == 404 ? "Not Found" : "Forbidden", "text/plain",
+                                      CefResponse::HeaderMap(),
+                                      CefStreamReader::CreateForData((void *)text.data(), text.size()));
+}
+
+/// Serves kan://<plugin>/<path> from the plugin's folder (the resolver
+/// finds the file). A plugin's files load only into its own pages.
+class KanPluginSchemeFactory : public CefSchemeHandlerFactory {
+ public:
+  CefRefPtr<CefResourceHandler> Create(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
+                                       const CefString &scheme_name,
+                                       CefRefPtr<CefRequest> request) override {
+    std::string url = request->GetURL();
+    cef_resource_type_t type = request->GetResourceType();
+    bool page = type == RT_MAIN_FRAME || type == RT_SUB_FRAME;
+    if (!page && (!frame || PluginOrigin(frame->GetURL()) != PluginOrigin(url))) {
+      return PlainResponse(403, "kan: a plugin's files load only into its own pages");
+    }
+    CefURLParts parts;
+    if (!CefParseURL(url, parts)) return PlainResponse(404, "kan: bad address " + url);
+    std::string path = CefString(&parts.path);
+    NSString *plugin = PluginId(url);
+    NSString *decoded = [[NSString stringWithUTF8String:path.c_str()] stringByRemovingPercentEncoding];
+    if (!g_pluginResolver || !decoded) return PlainResponse(404, "kan: no such file " + url);
+    BOOL found = NO;
+    NSString *result = g_pluginResolver(plugin, decoded, &found);
+    if (!found) return PlainResponse(404, std::string("kan: ") + result.UTF8String);
+    CefRefPtr<CefStreamReader> stream = CefStreamReader::CreateForFile(result.UTF8String);
+    if (!stream) return PlainResponse(404, "kan: cannot read " + url);
+    std::string mime = CefGetMimeType(result.pathExtension.UTF8String);
+    return new CefStreamResourceHandler(mime.empty() ? "application/octet-stream" : mime, stream);
+  }
+
+  IMPLEMENT_REFCOUNTING(KanPluginSchemeFactory);
+};
+
+/// `kan.call` on a plugin page arrives here (through the message router)
+/// and goes to the delegate, which runs it as a command.
+class KanPluginCallHandler : public CefMessageRouterBrowserSide::Handler {
+ public:
+  explicit KanPluginCallHandler(KanBrowser *owner) : owner_(owner) {}
+
+  bool OnQuery(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int64_t query_id,
+               const CefString &request, bool persistent, CefRefPtr<Callback> callback) override {
+    // The renderer only defines kan.call on plugin pages; check here too,
+    // where a compromised renderer cannot lie about its frame.
+    std::string url = frame->GetURL();
+    if (!frame->IsMain() || !IsPluginURL(url)) {
+      callback->Failure(403, "kan.call is only available to Kan plugins");
+      return true;
+    }
+    KanBrowser *owner = owner_;
+    id<KanBrowserDelegate> delegate = owner.delegate;
+    if (![delegate respondsToSelector:@selector(browser:pluginCall:from:reply:)]) {
+      callback->Failure(500, "kan.call is unavailable");
+      return true;
+    }
+    [delegate browser:owner
+           pluginCall:ToNS(request)
+                 from:PluginId(url)
+                reply:^(BOOL success, NSString *result) {
+                  if (success) {
+                    callback->Success(result.UTF8String);
+                  } else {
+                    callback->Failure(1, result.UTF8String);
+                  }
+                }];
+    return true;
+  }
+
+ private:
+  __weak KanBrowser *owner_;
+};
+
 NSString *TerminationReason(cef_termination_status_t status) {
   switch (status) {
     case TS_PROCESS_CRASHED: return @"crashed";
@@ -96,6 +214,12 @@ class KanApp : public CefApp, public CefBrowserProcessHandler {
     // on every rebuild. Revisit once Kan is properly signed.
     command_line->AppendSwitch("use-mock-keychain");
   }
+  // Kan plugins: kan://<plugin>/…, each plugin its own secure origin. Keep in
+  // step with KanHelper/main.cc (every process must register the same).
+  void OnRegisterCustomSchemes(CefRawPtr<CefSchemeRegistrar> registrar) override {
+    registrar->AddCustomScheme("kan", CEF_SCHEME_OPTION_STANDARD | CEF_SCHEME_OPTION_SECURE |
+                                          CEF_SCHEME_OPTION_CORS_ENABLED | CEF_SCHEME_OPTION_FETCH_ENABLED);
+  }
   void OnScheduleMessagePumpWork(int64_t delay_ms) override {
     if (delay_ms <= 0) {
       dispatch_async(dispatch_get_main_queue(), ^{ DoWork(); });
@@ -113,12 +237,35 @@ class KanClient : public CefClient,
                   public CefLoadHandler,
                   public CefRequestHandler {
  public:
-  explicit KanClient(KanBrowser *owner) : owner_(owner) {}
+  explicit KanClient(KanBrowser *owner)
+      : owner_(owner), router_(CefMessageRouterBrowserSide::Create(RouterConfig())), calls_(owner) {
+    router_->AddHandler(&calls_, false);
+  }
+  ~KanClient() override { router_->RemoveHandler(&calls_); }
 
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
   CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
   CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+
+  // kan.call from plugin pages (the message router's renderer side is in
+  // KanHelper).
+  bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
+                                CefProcessId source_process,
+                                CefRefPtr<CefProcessMessage> message) override {
+    return router_->OnProcessMessageReceived(browser, frame, source_process, message);
+  }
+  bool OnBeforeBrowse(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
+                      CefRefPtr<CefRequest> request, bool user_gesture, bool is_redirect) override {
+    // A frame's opener is the page it is in: the frame itself for the main
+    // frame, the main frame for an iframe.
+    std::string opener = frame->IsMain() ? frame->GetURL().ToString() : browser->GetMainFrame()->GetURL().ToString();
+    if (IsPluginURL(request->GetURL()) && !MayOpenPlugin(opener, request->GetTransitionType(), is_redirect)) {
+      return true;
+    }
+    router_->OnBeforeBrowse(browser, frame);
+    return false;
+  }
 
   // Renderer process lifecycle. Chromium already isolates tabs in separate
   // processes; deciding what the user and agents see afterwards is up to Kan.
@@ -129,6 +276,7 @@ class KanClient : public CefClient,
 
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser, TerminationStatus status,
                                  int error_code, const CefString &error_string) override {
+    router_->OnRenderProcessTerminated(browser);
     [owner_ renderProcessTerminated:TerminationReason(status)];
   }
   bool OnRenderProcessUnresponsive(CefRefPtr<CefBrowser> browser,
@@ -154,6 +302,7 @@ class KanClient : public CefClient,
     return true;
   }
   void OnBeforeClose(CefRefPtr<CefBrowser> browser) override {
+    router_->OnBeforeClose(browser);
     g_live--;
     [owner_ didClose];
   }
@@ -165,6 +314,7 @@ class KanClient : public CefClient,
                      CefRefPtr<CefDictionaryValue> &extra_info,
                      bool *no_javascript_access) override {
     // Every popup becomes a Kan tab; CEF never opens its own window.
+    if (IsPluginURL(target_url) && !IsPluginURL(frame->GetURL())) return true;  // see MayOpenPlugin
     KanBrowser *owner = owner_;
     [owner.delegate browser:owner
          wantsNewTabWithURL:ToNS(target_url)
@@ -181,6 +331,7 @@ class KanClient : public CefClient,
         disposition != CEF_WOD_NEW_WINDOW) {
       return false;
     }
+    if (IsPluginURL(target_url) && !IsPluginURL(frame->GetURL())) return true;  // see MayOpenPlugin
     KanBrowser *owner = owner_;
     [owner.delegate browser:owner
          wantsNewTabWithURL:ToNS(target_url)
@@ -212,6 +363,8 @@ class KanClient : public CefClient,
 
  private:
   __weak KanBrowser *owner_;
+  CefRefPtr<CefMessageRouterBrowserSide> router_;
+  KanPluginCallHandler calls_;
   IMPLEMENT_REFCOUNTING(KanClient);
 };
 
@@ -268,6 +421,10 @@ class KanFaviconCallback : public CefDownloadImageCallback {
 
 @implementation KanCEF
 
++ (void)setPluginResolver:(KanPluginResolver)resolver {
+  g_pluginResolver = [resolver copy];
+}
+
 + (BOOL)startWithRemoteDebuggingPort:(int)port cachePath:(NSString *)cachePath {
   g_loader = new CefScopedLibraryLoader();
   if (!g_loader->LoadInMain()) {
@@ -293,6 +450,7 @@ class KanFaviconCallback : public CefDownloadImageCallback {
     NSLog(@"[kan] CefInitialize failed");
     return NO;
   }
+  CefRegisterSchemeHandlerFactory("kan", "", new KanPluginSchemeFactory());
   // Fallback pump, as cefclient's external pump does. Common modes keep CEF
   // running during menu tracking, live resize and a pending quit.
   NSTimer *pump = [NSTimer timerWithTimeInterval:1.0 / 30

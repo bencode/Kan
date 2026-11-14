@@ -24,6 +24,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
     menuTarget = CommandMenuTarget(commands: commands)
     window.run = { [weak self] name, params in self?.menuTarget.run(name, params) }
     window.shortcut = { [weak self] name, params in self?.menuTarget.shortcut(name, params) }
+    window.pluginCall = { [weak self] request, plugin, reply in
+      guard let self else { return reply(false, "kan.call is unavailable") }
+      commands.handlePluginCall(request, from: plugin, reply: reply)
+    }
     NSApp.mainMenu = buildMenu()
     // Always restore the previous session first; URLs given on the command
     // line open as extra tabs, like links opened from another app.

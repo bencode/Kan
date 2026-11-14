@@ -2,25 +2,27 @@ import AppKit
 import CEFBridge
 import KanRPC
 
-/// Who runs a command: the person (menus, shortcuts) or an agent (the RPC
-/// socket, e.g. the `kan` CLI). Pages an agent opens are recorded in history
-/// as opened by it.
+/// Who runs a command: the person (menus, shortcuts), an agent (the RPC
+/// socket, e.g. the `kan` CLI) or a plugin page (`kan.call`). Pages an agent
+/// or plugin opens are recorded in history as opened by it.
 enum Caller {
   case human
   case agent(String?)
+  case plugin(String)
 
-  /// visits.actor: human, agent or agent:<name>.
+  /// visits.actor: human, agent, agent:<name> or plugin:<id>.
   var actor: String {
     switch self {
     case .human: return "human"
     case .agent(let name): return name.map { "agent:" + $0 } ?? "agent"
+    case .plugin(let id): return "plugin:" + id
     }
   }
 
   /// How a page this caller opens or navigates to came about.
   var how: History.How {
-    if case .agent = self { return .agent }
-    return .typed
+    if case .human = self { return .typed }
+    return .agent
   }
 }
 
@@ -90,6 +92,28 @@ final class Commands {
     }
   }
 
+  /// `kan.call(method, params)` from a plugin page: the request is
+  /// `{"method", "params"}`; the reply is the result as JSON, or the error
+  /// message the CLI would print.
+  func handlePluginCall(_ request: String, from plugin: String, reply: @escaping (Bool, String) -> Void) {
+    guard let object = (try? JSONSerialization.jsonObject(with: Data(request.utf8))) as? [String: Any],
+          let method = object["method"] as? String else {
+      return reply(false, "kan.call(method, params): bad request")
+    }
+    let params = object["params"] as? [String: Any] ?? [:]
+    handle(method: method, params: params, caller: .plugin(plugin)) { result in
+      switch result {
+      case .success(let value):
+        guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed]) else {
+          return reply(false, "\(method): result is not JSON")
+        }
+        reply(true, String(decoding: data, as: UTF8.self))
+      case .failure(let error):
+        reply(false, error.message)
+      }
+    }
+  }
+
   /// Whether a menu item running the command with these arguments is enabled.
   func isEnabled(_ method: String, _ params: [String: Any]) -> Bool {
     handlers[method]?.enabled(params) ?? false
@@ -121,6 +145,9 @@ final class Commands {
     }
     on("app.config") { call in call.reply(.success(config.json)) }
     on("app.commands") { call in call.reply(.success(CommandTable.json)) }
+    on("app.plugins") { call in
+      call.reply(.success(["directory": Plugins.userDirectory.path, "plugins": Plugins.list()]))
+    }
     on("app.key") { call in
       let events = try KeyInput.events(for: call.required("keys"), window: window.window)
       // Reply first: the shortcut may close tabs or quit the app.

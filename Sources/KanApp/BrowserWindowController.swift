@@ -100,6 +100,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   var run: (_ command: String, _ params: [String: Any]) -> Void = { _, _ in }
   /// The shortcut that runs a command, as the menus show it (set by AppDelegate).
   var shortcut: (_ command: String, _ params: [String: Any]) -> String? = { _, _ in nil }
+  /// Runs `kan.call` from a plugin page (set by AppDelegate).
+  var pluginCall: (_ request: String, _ plugin: String, _ reply: @escaping (Bool, String) -> Void) -> Void = {
+    $2(false, "kan.call is unavailable")
+  }
 
   private lazy var backButton = IconButton(symbol: "arrow.left", label: "Back", pointSize: 15, target: self,
                                            action: #selector(backClicked))
@@ -909,6 +913,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
           let params = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any],
           params["name"] as? String == "kanDevTools", let payload = params["payload"] as? String else { return }
     devToolsFrontendMessage(from: browser, payload: payload)
+  }
+
+  func browser(_ browser: KanBrowser, pluginCall request: String, from plugin: String,
+               reply: @escaping (Bool, String) -> Void) {
+    pluginCall(request, plugin, reply)
   }
 
   private func updatePageStatus() {
