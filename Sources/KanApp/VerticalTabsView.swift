@@ -298,12 +298,8 @@ final class VerticalTabsView: FillView {
 
 /// The header: empty space here moves the window, as a title bar does.
 private final class HeaderView: NSView {
-  override var mouseDownCanMoveWindow: Bool { true }
-  override func mouseUp(with event: NSEvent) {
-    guard event.clickCount == 2 else { return }
-    let action = UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick")
-    action == "Minimize" ? window?.performMiniaturize(nil) : window?.performZoom(nil)
-  }
+  override var mouseDownCanMoveWindow: Bool { false }
+  override func mouseDown(with event: NSEvent) { TitleBar.mouseDown(event, in: window) }
 }
 
 private final class FlippedView: NSView {

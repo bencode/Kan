@@ -69,13 +69,15 @@ final class TabStripView: FillView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
-  override var mouseDownCanMoveWindow: Bool { true }
 
-  override func mouseUp(with event: NSEvent) {
-    guard event.clickCount == 2 else { return }
-    let action = UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick")
-    action == "Minimize" ? window?.performMiniaturize(nil) : window?.performZoom(nil)
-  }
+  /// The strip is in the title bar, so its empty space moves the window.
+  /// Declaring the whole strip movable (mouseDownCanMoveWindow) let macOS
+  /// move the window from over tabs too: it caches the movable area, and
+  /// tabs move around. So the strip moves the window itself, only from
+  /// clicks that reach it, which are the ones on empty space.
+  override var mouseDownCanMoveWindow: Bool { false }
+
+  override func mouseDown(with event: NSEvent) { TitleBar.mouseDown(event, in: window) }
 
   @objc private func newTabClicked() { onNewTab() }
 

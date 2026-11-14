@@ -85,7 +85,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   private var closedURLs: [String] = []
 
   private let strip = TabStripView()
-  private let toolbar = FillView()
+  private let toolbar = TitleBarFillView()
   private let content = NSView()
   private let devTools = DevToolsDock()
   /// Runs a command from the command table as the person (set by
@@ -138,6 +138,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
                           styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
     window.titlebarAppearsTransparent = true
+    window.isMovable = false  // moved only from empty title-bar space (TitleBar)
     window.titleVisibility = .hidden
     window.backgroundColor = Theme.chrome
     window.title = "Kan"

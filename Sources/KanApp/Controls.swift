@@ -87,3 +87,30 @@ final class IconButton: NSButton {
     }
   }
 }
+
+/// Empty title-bar space (the tab strip, the sidebar header, the toolbar):
+/// drag to move the window, double-click to zoom or minimize as the system
+/// setting says.
+///
+/// The browser window is not movable by itself (isMovable = false): macOS
+/// would otherwise move it from any part of the title bar it considers
+/// empty, including over tabs being dragged. Only these handlers move it.
+enum TitleBar {
+  static func mouseDown(_ event: NSEvent, in window: NSWindow?) {
+    guard let window else { return }
+    if event.clickCount == 2 {
+      let action = UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick")
+      action == "Minimize" ? window.performMiniaturize(nil) : window.performZoom(nil)
+    } else {
+      window.isMovable = true
+      window.performDrag(with: event)
+      window.isMovable = false
+    }
+  }
+}
+
+/// A FillView whose empty space moves the window (the toolbar).
+final class TitleBarFillView: FillView {
+  override var mouseDownCanMoveWindow: Bool { false }
+  override func mouseDown(with event: NSEvent) { TitleBar.mouseDown(event, in: window) }
+}
