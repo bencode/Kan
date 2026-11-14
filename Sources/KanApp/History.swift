@@ -204,7 +204,9 @@ final class KanDB {
 final class History {
   /// How a visit came about (visits.how).
   enum How: String {
-    case typed, link, search, bookmark, form, external, restore, agent
+    case typed, link, search, bookmark, form, external, agent
+    /// A restored tab: Kan marks the navigation so it is not recorded.
+    case restore
     case backForward = "back_forward"
 
     /// From a Chromium page transition (the same values in CEF and in Chrome's

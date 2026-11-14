@@ -41,7 +41,7 @@ To run a development instance next to it, give it its own data directory and CDP
 ```sh
 export KAN_HOME=~/Library/Caches/kan/dev   # profile, session and socket; keep the path short (socket limit)
 build/Kan.app/Contents/MacOS/Kan --home=$KAN_HOME --cdp-port=9335
-build/Kan.app/Contents/Resources/bin/kan tabs   # the CLI follows KAN_HOME too
+build/Kan.app/Contents/Resources/bin/kan tab list   # the CLI follows KAN_HOME too
 ```
 
 The first run downloads CEF (~130 MB) into `~/Library/Caches/kan/cef` and extracts it into `vendor/cef`.
@@ -50,30 +50,31 @@ The first run downloads CEF (~130 MB) into `~/Library/Caches/kan/cef` and extrac
 
 While Kan is running it listens on `~/Library/Application Support/Kan/kan.sock` (override with `KAN_SOCKET`). The `kan` CLI ships inside the app bundle:
 
+Every action in Kan is a named command, `<group>.<verb>`, kept in one table (`Sources/KanRPC/CommandTable.swift`), as in Emacs: menus, shortcuts and toolbar buttons run these commands for the person, and agents run the same ones. `kan help` lists the groups, `kan help <group>` their commands.
+
 ```sh
 alias kan="$PWD/build/Kan.app/Contents/Resources/bin/kan"
-kan tabs                       # list tabs; each reports state: ok | crashed | unresponsive
-kan open https://example.com   # open a tab (--background to keep the current one)
-kan text --tab 2               # visible text of a page
-kan eval 'document.title'      # run JavaScript, print the JSON result
-kan shot page.png              # screenshot a page, background tabs included
-kan winshot window.png         # screenshot the whole window
-kan cdp Network.getCookies     # any Chrome DevTools Protocol method
-kan reload --tab 3             # also recovers a crashed tab
-kan history rust --by agent     # visits matching "rust" opened by agents (--limit N)
-kan history import-chrome      # import Chrome's history (again: adds only new visits)
-kan zoom in                    # page zoom: in | out | reset, per site as in Chrome
-kan discard 3                  # free a background tab's memory; it reloads when shown or used
-kan devtools bottom            # open DevTools: on | off | right | bottom | left | window
-kan key cmd+shift+t            # press any Kan shortcut, as a keyboard would
-kan info                       # every RPC method
+kan tab list                     # tabs; each reports state: ok | crashed | unresponsive
+kan open https://example.com     # = kan tab open (--background to keep the current tab)
+kan text --tab 2                 # = kan page text: visible text of a page
+kan page eval 'document.title'   # run JavaScript, print the JSON result
+kan page shot page.png           # screenshot a page, background tabs included
+kan window shot window.png       # screenshot the whole window
+kan page reload --hard --tab 3   # also recovers a crashed tab
+kan page zoom in                 # in | out | reset, per site as in Chrome
+kan tab discard 3                # free a background tab's memory; it reloads when shown or used
+kan devtools open bottom         # right | bottom | left | window
+kan history search rust --by agent   # visits opened by agents (--limit N)
+kan history import               # import Chrome's history (again: adds only new visits)
+kan cdp call Network.getCookies  # any Chrome DevTools Protocol method
+kan app key cmd+shift+t          # press any Kan shortcut, as a keyboard would
 ```
 
 Page calls never hang: they fail when the tab's renderer process dies and time out after 30 s (`--timeout S` to change). Each tab runs in its own Chromium renderer process, so a crashed or stuck page does not affect other tabs or the shell.
 
-History lives in `kan.db` (SQLite) in the data directory: one row per page and one per visit, with how the visit happened (typed, link, search, back/forward, from another app, restored, agent) and who opened it (`human` or `agent:<name>`, from `$KAN_AGENT`). Kan stores addresses, not page content. Reloads and redirect hops are not visits.
+History lives in `kan.db` (SQLite) in the data directory: one row per page and one per visit, with how the visit happened (typed, link, search, back/forward, from another app, agent) and who opened it (`human` or `agent:<name>`, from `$KAN_AGENT`). Kan stores addresses, not page content. Reloads, redirect hops and restored tabs are not visits.
 
-The protocol is one JSON object per line: `{"id":1,"method":"tabs.list","params":{}}`. Every feature is added to the RPC surface first; the CLI and any UI are clients of it.
+The protocol is one JSON object per line: `{"id":1,"method":"tab.list","params":{}}`, validated against the command table. Calls over the socket are recorded as an agent (`$KAN_AGENT` names it); menus and shortcuts as the person.
 
 Menus and shortcuts follow Chrome's for every feature Kan shares with it. DevTools (View > Developer: Cmd+Opt+I, Inspect Elements Cmd+Opt+C, JavaScript Console Cmd+Opt+J, View Source Cmd+Opt+U) docks right of, below or left of the page, or opens in a separate window: use Dock side in DevTools' own menu, or Cmd+Shift+D inside DevTools to switch back to the previous side. Every tab has its own DevTools. CEF's built-in DevTools cannot be embedded in a window it does not own, so Kan loads the DevTools frontend served by its CDP port in a regular browser view, the way remote debugging works. In that mode the frontend's host object is a stub; Kan wraps its dock and close calls and reports them back through a CDP binding.
 

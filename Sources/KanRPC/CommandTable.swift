@@ -1,0 +1,212 @@
+import Foundation
+
+/// Every Kan command, in one table (the Emacs idea: every action is a named
+/// command; keys, menus, the CLI and agents are ways to run them).
+///
+/// Names are `<group>.<verb>`: the wire name agents send, `kan <group> <verb>`
+/// on the command line, and what menus and shortcuts run inside Kan. The CLI
+/// parses arguments and prints help from this table; Kan validates requests
+/// against it and refuses commands it has no handler for.
+public struct CommandSpec: Sendable {
+  public let name: String
+  /// Menu and palette title, as Chrome words it.
+  public let title: String
+  public let summary: String
+  public let params: [Param]
+  /// Top-level CLI shortcut for the core loop (`kan open`).
+  public let alias: String?
+
+  public var group: String { String(name.split(separator: ".")[0]) }
+  public var verb: String { String(name.split(separator: ".")[1]) }
+
+  init(_ name: String, _ title: String, _ summary: String, _ params: [Param] = [], alias: String? = nil) {
+    self.name = name
+    self.title = title
+    self.summary = summary
+    self.params = params
+    self.alias = alias
+  }
+}
+
+public struct Param: Sendable {
+  public enum Kind: Equatable, Sendable {
+    case string, int, bool, json
+    case choice([String])
+  }
+
+  public let name: String
+  public let kind: Kind
+  public let required: Bool
+  /// Given in order without its --name on the command line.
+  public let positional: Bool
+  public let summary: String
+
+  static func positional(_ name: String, _ summary: String, kind: Kind = .string, required: Bool = true) -> Param {
+    Param(name: name, kind: kind, required: required, positional: true, summary: summary)
+  }
+
+  static func option(_ name: String, _ summary: String, kind: Kind = .string) -> Param {
+    Param(name: name, kind: kind, required: false, positional: false, summary: summary)
+  }
+
+  /// The tab a page command acts on; the visible tab when omitted.
+  static let tab = Param.option("tab", "tab id (default: the tab the user sees)", kind: .int)
+}
+
+public enum CommandTable {
+  /// Groups in help order, with a line each.
+  public static let groups: [(name: String, summary: String)] = [
+    ("app", "Kan itself"),
+    ("tab", "tabs: list, open, show, close, discard"),
+    ("page", "the page in a tab: navigate, read, run script, capture"),
+    ("devtools", "Chrome DevTools for a tab"),
+    ("history", "visited pages, recorded in kan.db"),
+    ("window", "the browser window"),
+    ("cdp", "raw Chrome DevTools Protocol"),
+  ]
+
+  public static let all: [CommandSpec] = [
+    CommandSpec("app.info", "About Kan", "version, CDP port, whether Kan is the default browser"),
+    CommandSpec("app.commands", "All Commands", "this table: every command with its parameters"),
+    CommandSpec("app.key", "Press Keys", "press a shortcut in Kan as a keyboard would",
+                [.positional("keys", "e.g. cmd+t, cmd+shift+t, cmd+opt+i")]),
+    CommandSpec("app.default-browser", "Make Kan the Default Browser",
+                "ask macOS to make Kan the default browser (the user confirms)"),
+
+    CommandSpec("tab.list", "List Tabs", "all tabs: id, url, title, state, active"),
+    CommandSpec("tab.open", "New Tab", "open a tab next to the visible one; without url, a blank tab for typing",
+                [.positional("url", "address, file path or search words", required: false),
+                 .option("background", "do not show it", kind: .bool)], alias: "open"),
+    CommandSpec("tab.show", "Show Tab", "show a tab to the user",
+                [.positional("tab", "tab id", kind: .int)], alias: "show"),
+    CommandSpec("tab.close", "Close Tab", "close a tab",
+                [.positional("tab", "tab id (default: visible)", kind: .int, required: false)]),
+    CommandSpec("tab.reopen", "Reopen Closed Tab", "reopen the most recently closed tab"),
+    CommandSpec("tab.next", "Select Next Tab", "show the tab to the right"),
+    CommandSpec("tab.previous", "Select Previous Tab", "show the tab to the left"),
+    CommandSpec("tab.select", "Select Tab", "show the tab at a position (9 = last), as Cmd+1…9",
+                [.positional("index", "1-based position", kind: .int)]),
+    CommandSpec("tab.discard", "Discard Tab",
+                "free a background tab's renderer; it reloads when shown or used. Without tab: what memory "
+                  + "pressure does, the least recently used tab not playing media, in a call or holding form "
+                  + "input (null if none)",
+                [.positional("tab", "tab id", kind: .int, required: false)]),
+
+    CommandSpec("page.goto", "Go To", "navigate to an address, file path or search words",
+                [.positional("url", "where to go"), .tab]),
+    CommandSpec("page.back", "Back", "go back", [.tab]),
+    CommandSpec("page.forward", "Forward", "go forward", [.tab]),
+    CommandSpec("page.reload", "Reload This Page", "reload; also recovers a crashed tab",
+                [.option("hard", "bypass the cache (Force Reload)", kind: .bool), .tab]),
+    CommandSpec("page.stop", "Stop", "stop loading", [.tab]),
+    CommandSpec("page.zoom", "Zoom", "page zoom, per site as in Chrome",
+                [.positional("zoom", "in, out or reset", kind: .choice(["in", "out", "reset"])), .tab]),
+    CommandSpec("page.text", "Page Text", "url, title and visible text", [.tab], alias: "text"),
+    CommandSpec("page.eval", "Run JavaScript", "evaluate JavaScript; prints the JSON value (promises awaited)",
+                [.positional("expression", "JavaScript"), .tab]),
+    CommandSpec("page.shot", "Screenshot Page", "PNG of the page viewport (works for background tabs)",
+                [.positional("path", "output file"), .tab]),
+    CommandSpec("page.wait", "Wait", "keep waiting for an unresponsive page", [.tab]),
+    CommandSpec("page.kill", "End Page", "end an unresponsive page (it becomes crashed; reload to recover)", [.tab]),
+    CommandSpec("page.source", "View Source", "the page's source in a new tab", [.tab]),
+
+    CommandSpec("devtools.open", "Open DevTools", "open the tab's DevTools",
+                [.positional("side", "where: right, bottom, left or window",
+                             kind: .choice(["right", "bottom", "left", "window"]), required: false), .tab]),
+    CommandSpec("devtools.close", "Close DevTools", "close the tab's DevTools", [.tab]),
+    CommandSpec("devtools.toggle", "Developer Tools", "open or close the tab's DevTools", [.tab]),
+    CommandSpec("devtools.inspect", "Inspect Elements", "DevTools on Elements with the element picker toggled", [.tab]),
+    CommandSpec("devtools.console", "JavaScript Console", "DevTools on the Console panel", [.tab]),
+
+    CommandSpec("history.search", "Search History", "visits, newest first",
+                [.positional("query", "words in the title or address (any language)", required: false),
+                 .option("by", "human, agent or agent:<name>"),
+                 .option("how", "typed, link, search, bookmark, form, external, back_forward, agent"),
+                 .option("since", "from this time (Unix ms)", kind: .int),
+                 .option("until", "before this time (Unix ms)", kind: .int),
+                 .option("limit", "at most this many (default 50)", kind: .int)]),
+    CommandSpec("history.stats", "History Stats", "page and visit counts per source"),
+    CommandSpec("history.import", "Import Chrome History", "import a Chrome profile's history; again adds only new visits",
+                [.positional("profile", "Chrome profile directory (default Default)", required: false)]),
+
+    CommandSpec("window.shot", "Screenshot Window", "PNG of the whole Kan window as the user sees it",
+                [.positional("path", "output file")]),
+    CommandSpec("window.address", "Open Location…", "put the cursor in the address bar"),
+
+    CommandSpec("cdp.call", "DevTools Protocol", "raw Chrome DevTools Protocol call",
+                [.positional("method", "e.g. Network.getCookies"),
+                 .positional("params", "JSON object", kind: .json, required: false), .tab]),
+  ]
+
+  public static let byName: [String: CommandSpec] = Dictionary(uniqueKeysWithValues: all.map { ($0.name, $0) })
+  public static let byAlias: [String: CommandSpec] =
+    Dictionary(uniqueKeysWithValues: all.compactMap { spec in spec.alias.map { ($0, spec) } })
+
+  /// Parameters every request may carry.
+  public static let common: [Param] = [
+    .option("timeout", "give up on page calls after this many ms (default 30000)", kind: .int),
+    .option("actor", "name of the calling agent, recorded in history as agent:<name>"),
+  ]
+
+  /// Check names and types; returns the parameters with values converted
+  /// (JSON numbers to Int, "true" to Bool) or an error message.
+  public static func validate(_ spec: CommandSpec, _ params: [String: Any]) -> Result<[String: Any], ValidationError> {
+    var out: [String: Any] = [:]
+    let known = spec.params + common
+    for (key, value) in params {
+      guard let param = known.first(where: { $0.name == key }) else {
+        return .failure(ValidationError("\(spec.name) has no parameter \(key)"))
+      }
+      switch param.kind {
+      case .string:
+        guard let s = value as? String else { return .failure(ValidationError("\(key) must be a string")) }
+        out[key] = s
+      case .int:
+        // JSON true/false also bridge to NSNumber, and 0/1 pass `is Bool`.
+        if let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() { out[key] = n.intValue }
+        else if let s = value as? String, let n = Int(s) { out[key] = n }
+        else { return .failure(ValidationError("\(key) must be a number")) }
+      case .bool:
+        if let b = value as? Bool { out[key] = b }
+        else if let s = value as? String, ["true", "false"].contains(s) { out[key] = s == "true" }
+        else { return .failure(ValidationError("\(key) must be true or false")) }
+      case .json:
+        out[key] = value
+      case .choice(let choices):
+        guard let s = value as? String, choices.contains(s) else {
+          return .failure(ValidationError("\(key) must be one of: \(choices.joined(separator: ", "))"))
+        }
+        out[key] = s
+      }
+    }
+    for param in spec.params where param.required && out[param.name] == nil {
+      return .failure(ValidationError("\(spec.name) needs \(param.name)"))
+    }
+    return .success(out)
+  }
+
+  public struct ValidationError: Error {
+    public let message: String
+    init(_ message: String) { self.message = message }
+  }
+
+  /// The table as JSON-friendly data (app.commands).
+  public static var json: [[String: Any]] {
+    all.map { spec in
+      var entry: [String: Any] = ["name": spec.name, "title": spec.title, "summary": spec.summary]
+      entry["params"] = spec.params.map { p -> [String: Any] in
+        var d: [String: Any] = ["name": p.name, "required": p.required, "positional": p.positional, "summary": p.summary]
+        switch p.kind {
+        case .string: d["type"] = "string"
+        case .int: d["type"] = "int"
+        case .bool: d["type"] = "bool"
+        case .json: d["type"] = "json"
+        case .choice(let c): d["type"] = "choice"; d["choices"] = c
+        }
+        return d
+      }
+      if let alias = spec.alias { entry["alias"] = alias }
+      return entry
+    }
+  }
+}

@@ -1,9 +1,13 @@
 import AppKit
 import CEFBridge
+import KanRPC
 
-final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate, NSMenuItemValidation {
+final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate {
   var window: BrowserWindowController!
   var server: RPCServer?
+  /// Every command, run by menus, shortcuts, buttons and agents alike.
+  var commands: Commands!
+  private var menuTarget: CommandMenuTarget!
   /// Links macOS asked Kan to open before the window existed.
   private var pendingURLs: [String] = []
 
@@ -14,6 +18,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
     } catch {
       NSLog("[kan] history unavailable: \(error)")
     }
+    commands = Commands(window: window)
+    menuTarget = CommandMenuTarget(commands: commands)
+    window.run = { [weak self] name, params in self?.menuTarget.run(name, params) }
     NSApp.mainMenu = buildMenu()
     // Always restore the previous session first; URLs given on the command
     // line open as extra tabs, like links opened from another app.
@@ -27,7 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
     NSApp.activate(ignoringOtherApps: true)
 
     do {
-      server = try RPCServer(commands: Commands(window: window))
+      server = try RPCServer(commands: commands)
     } catch {
       NSLog("[kan] rpc server failed: \(error)")
     }
@@ -64,18 +71,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
 
   /// Ask macOS to make Kan the default browser. macOS asks the user to
   /// confirm ("Use Kan" / "Keep <current>"), as it does for Chrome.
-  @objc func makeDefaultBrowser(_ sender: Any?) {
-    claim(AppDelegate.schemesNotHandled)
+  static func makeDefaultBrowser() {
+    claim(schemesNotHandled)
   }
 
   /// One scheme at a time: each may bring up the confirmation, and macOS may
   /// already have switched the other along with the first.
-  private func claim(_ schemes: [String]) {
+  private static func claim(_ schemes: [String]) {
     guard let scheme = schemes.first else { return }
     NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpenURLsWithScheme: scheme) { error in
       DispatchQueue.main.async {
         if let error { NSLog("[kan] default browser (\(scheme)): \(error)"); return }
-        self.claim(schemes.dropFirst().filter(AppDelegate.schemesNotHandled.contains))
+        claim(schemes.dropFirst().filter(schemesNotHandled.contains))
       }
     }
   }
@@ -119,11 +126,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
     // Shifted shortcuts follow the AppKit convention: the key equivalent is the
     // shifted character ("T", "}") with .command only; Shift is implied.
     func item(_ title: String, _ action: Selector, _ key: String,
-              _ mods: NSEvent.ModifierFlags = .command, target: AnyObject? = nil) -> NSMenuItem {
+              _ mods: NSEvent.ModifierFlags = .command) -> NSMenuItem {
       let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
       i.keyEquivalentModifierMask = mods
-      i.target = target
       return i
+    }
+    /// A menu item that runs a command; its title defaults to the command's.
+    func command(_ name: String, _ args: [String: Any] = [:], _ key: String = "",
+                 _ mods: NSEvent.ModifierFlags = .command, title: String? = nil) -> NSMenuItem {
+      menuTarget.item(name, args, title: title, key: key, mods: mods)
     }
     /// Works by its shortcut without being listed, as in Chrome.
     func hidden(_ item: NSMenuItem) -> NSMenuItem {
@@ -131,28 +142,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
       item.allowsKeyEquivalentWhenHidden = true
       return item
     }
-    // Laid out like Chrome's menus (placement, grouping, names, shortcuts),
-    // with only what Kan has.
     func indented(_ item: NSMenuItem) -> NSMenuItem {
       item.indentationLevel = 1
       return item
     }
-    let w = window!
+    let optCmd: NSEvent.ModifierFlags = [.command, .option]
+    // Laid out like Chrome's menus (placement, grouping, names, shortcuts),
+    // with only what Kan has. Standard macOS items stay with AppKit.
     submenu("Kan", [
-      item("Make Kan the Default Browser", #selector(makeDefaultBrowser(_:)), "", target: self),
+      command("app.default-browser"),
       .separator(),
       item("Hide Kan", #selector(NSApplication.hide(_:)), "h"),
-      item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
+      item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", optCmd),
       item("Show All", #selector(NSApplication.unhideAllApplications(_:)), ""),
       .separator(),
       item("Quit Kan", #selector(NSApplication.terminate(_:)), "q"),
     ])
     submenu("File", [
-      item("New Tab", #selector(BrowserWindowController.newTab(_:)), "t", target: w),
-      item("Reopen Closed Tab", #selector(BrowserWindowController.reopenClosedTab(_:)), "T", target: w),
-      item("Open Location…", #selector(BrowserWindowController.focusAddress(_:)), "l", target: w),
+      command("tab.open", [:], "t"),
+      command("tab.reopen", [:], "T"),
+      command("window.address", [:], "l"),
       .separator(),
-      item("Close Tab", #selector(BrowserWindowController.closeTab(_:)), "w", target: w),
+      command("tab.close", [:], "w"),
     ])
     submenu("Edit", [
       item("Undo", Selector(("undo:")), "z"),
@@ -165,60 +176,89 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
     ])
     let developer = NSMenuItem(title: "Developer", action: nil, keyEquivalent: "")
     developer.submenu = NSMenu(title: "Developer")
-    [item("View Source", #selector(BrowserWindowController.viewSource(_:)), "u", [.command, .option], target: w),
-     item("Developer Tools", #selector(BrowserWindowController.toggleDevTools(_:)), "i", [.command, .option], target: w),
-     item("Inspect Elements", #selector(BrowserWindowController.inspectElements(_:)), "c", [.command, .option], target: w),
-     item("JavaScript Console", #selector(BrowserWindowController.showJavaScriptConsole(_:)), "j", [.command, .option],
-          target: w)].forEach { developer.submenu?.addItem($0) }
+    [command("page.source", [:], "u", optCmd),
+     command("devtools.toggle", [:], "i", optCmd),
+     command("devtools.inspect", [:], "c", optCmd),
+     command("devtools.console", [:], "j", optCmd)].forEach { developer.submenu?.addItem($0) }
     submenu("View", [
-      item("Stop", #selector(BrowserWindowController.stopLoading(_:)), ".", target: w),
-      hidden(item("Reload This Page", #selector(BrowserWindowController.reload(_:)), "r", target: w)),
-      item("Force Reload This Page", #selector(BrowserWindowController.forceReload(_:)), "R", target: w),
+      command("page.stop", [:], "."),
+      hidden(command("page.reload", [:], "r")),
+      command("page.reload", ["hard": true], "R", title: "Force Reload This Page"),
       .separator(),
       item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
-      indented(item("Actual Size", #selector(BrowserWindowController.actualSize(_:)), "0", target: w)),
-      indented(item("Zoom In", #selector(BrowserWindowController.zoomIn(_:)), "+", target: w)),
-      hidden(item("Zoom In", #selector(BrowserWindowController.zoomIn(_:)), "=", target: w)),
-      indented(item("Zoom Out", #selector(BrowserWindowController.zoomOut(_:)), "-", target: w)),
+      indented(command("page.zoom", ["zoom": "reset"], "0", title: "Actual Size")),
+      indented(command("page.zoom", ["zoom": "in"], "+", title: "Zoom In")),
+      hidden(command("page.zoom", ["zoom": "in"], "=", title: "Zoom In")),
+      indented(command("page.zoom", ["zoom": "out"], "-", title: "Zoom Out")),
       .separator(),
       developer,
     ])
     submenu("History", [
-      item("Back", #selector(BrowserWindowController.goBack(_:)), "[", target: w),
-      item("Forward", #selector(BrowserWindowController.goForward(_:)), "]", target: w),
+      command("page.back", [:], "["),
+      command("page.forward", [:], "]"),
     ])
     var tabItems = [
-      item("Select Next Tab", #selector(BrowserWindowController.nextTab(_:)), "\t", .control, target: w),
-      item("Select Previous Tab", #selector(BrowserWindowController.previousTab(_:)), "\u{19}",
-           [.control, .shift], target: w),
+      command("tab.next", [:], "\t", .control),
+      command("tab.previous", [:], "\u{19}", [.control, .shift]),  // Shift+Tab reports back-tab
       // Chrome's other tab shortcuts, which it also does not list.
-      hidden(item("Select Next Tab", #selector(BrowserWindowController.nextTab(_:)), "}", target: w)),
-      hidden(item("Select Previous Tab", #selector(BrowserWindowController.previousTab(_:)), "{", target: w)),
-      hidden(item("Select Next Tab", #selector(BrowserWindowController.nextTab(_:)),
-                  String(UnicodeScalar(NSRightArrowFunctionKey)!), [.command, .option], target: w)),
-      hidden(item("Select Previous Tab", #selector(BrowserWindowController.previousTab(_:)),
-                  String(UnicodeScalar(NSLeftArrowFunctionKey)!), [.command, .option], target: w)),
+      hidden(command("tab.next", [:], "}")),
+      hidden(command("tab.previous", [:], "{")),
+      hidden(command("tab.next", [:], String(UnicodeScalar(NSRightArrowFunctionKey)!), optCmd)),
+      hidden(command("tab.previous", [:], String(UnicodeScalar(NSLeftArrowFunctionKey)!), optCmd)),
     ]
-    // Cmd+1...9 work without being listed, as in Chrome.
-    for n in 1...9 {
-      let i = item("Tab \(n)", #selector(BrowserWindowController.selectNumberedTab(_:)), "\(n)", target: w)
-      i.tag = n
-      tabItems.append(hidden(i))
-    }
+    // Cmd+1…9 work without being listed, as in Chrome.
+    for n in 1...9 { tabItems.append(hidden(command("tab.select", ["index": n], "\(n)", title: "Tab \(n)"))) }
     submenu("Tab", tabItems)
-    let windowItems = [
+    submenu("Window", [
       item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
       item("Zoom", #selector(NSWindow.performZoom(_:)), ""),
       .separator(),
       item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:)), ""),
-    ]
-    submenu("Window", windowItems)
+    ])
     NSApp.windowsMenu = main.items.last?.submenu
     return main
   }
+}
 
-  /// "Make Kan the Default Browser" is greyed out once it is.
+/// Menu items and buttons that run commands as the person. Each item carries
+/// its command and arguments; validation asks the command whether it can run.
+final class CommandMenuTarget: NSObject, NSMenuItemValidation {
+  private struct Binding {
+    let name: String
+    let args: [String: Any]
+  }
+
+  private let commands: Commands
+
+  init(commands: Commands) { self.commands = commands }
+
+  func item(_ name: String, _ args: [String: Any], title: String?, key: String,
+            mods: NSEvent.ModifierFlags) -> NSMenuItem {
+    let item = NSMenuItem(title: title ?? CommandTable.byName[name]?.title ?? name,
+                          action: #selector(runItem(_:)), keyEquivalent: key)
+    item.keyEquivalentModifierMask = mods
+    item.target = self
+    item.representedObject = Binding(name: name, args: args)
+    return item
+  }
+
+  /// Run a command; failures beep, as a menu command that cannot run would.
+  func run(_ name: String, _ args: [String: Any]) {
+    commands.handle(method: name, params: args, caller: .human) { result in
+      if case .failure(let error) = result {
+        NSLog("[kan] \(name): \(error.message)")
+        NSSound.beep()
+      }
+    }
+  }
+
+  @objc private func runItem(_ sender: NSMenuItem) {
+    guard let binding = sender.representedObject as? Binding else { return }
+    run(binding.name, binding.args)
+  }
+
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
-    item.action == #selector(makeDefaultBrowser(_:)) ? !AppDelegate.isDefaultBrowser : true
+    guard let binding = item.representedObject as? Binding else { return true }
+    return commands.isEnabled(binding.name, binding.args)
   }
 }

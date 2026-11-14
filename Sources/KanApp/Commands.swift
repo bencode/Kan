@@ -1,179 +1,82 @@
 import AppKit
 import CEFBridge
+import KanRPC
 
-/// Every Kan feature an agent can use goes through here. `kan` CLI, and any
-/// future MCP or panel bridge, are thin clients of these methods.
+/// Who runs a command: the person (menus, shortcuts) or an agent (the RPC
+/// socket, e.g. the `kan` CLI). Pages an agent opens are recorded in history
+/// as opened by it.
+enum Caller {
+  case human
+  case agent(String?)
+
+  /// visits.actor: human, agent or agent:<name>.
+  var actor: String {
+    switch self {
+    case .human: return "human"
+    case .agent(let name): return name.map { "agent:" + $0 } ?? "agent"
+    }
+  }
+
+  /// How a page this caller opens or navigates to came about.
+  var how: History.How {
+    if case .agent = self { return .agent }
+    return .typed
+  }
+}
+
+/// Runs the commands of `CommandTable` (Sources/KanRPC/CommandTable.swift).
+/// Menus, shortcuts and agents all come through `handle`, so anything a
+/// person can do in Kan, an agent can do, and the other way round.
 final class Commands {
   let window: BrowserWindowController
   static let defaultTimeout: TimeInterval = 30
-  /// Timeout for CDP calls made while handling the current request. Requests are
-  /// handled one at a time on the main thread and CDP calls are issued
-  /// synchronously inside handle(), so a per-request value is safe here.
+  /// Timeout for CDP calls made while handling the current request. Requests
+  /// are handled one at a time on the main thread and CDP calls are issued
+  /// synchronously inside a handler, so a per-request value is safe here.
   private var timeout = Commands.defaultTimeout
 
-  init(window: BrowserWindowController) { self.window = window }
+  /// One command's implementation. `enabled` greys out its menu items.
+  private struct Handler {
+    let enabled: ([String: Any]) -> Bool
+    let run: (Call) throws -> Void
+  }
 
-  static let methods: [String: String] = [
-    "app.info": "Version, CDP port, socket path",
-    "app.key": "{keys} → press a shortcut in Kan as a keyboard would, e.g. cmd+t, cmd+shift+]",
-    "tabs.list": "All tabs: id, url, title, loading, active",
-    "tabs.open": "{url, background?} → open a tab next to the active one",
-    "tabs.activate": "{tab} → show a tab to the user",
-    "tabs.close": "{tab}",
-    "tabs.discard": "{tab?} → free a background tab's renderer; it reloads when shown or used. Without tab: what memory pressure does — the least recently used tab not playing media, in a call or holding form input (null if none)",
-    "page.navigate": "{tab?, url}",
-    "page.back": "{tab?}",
-    "page.forward": "{tab?}",
-    "page.reload": "{tab?} — also recovers a crashed tab",
-    "page.zoom": "{tab?, zoom: in | out | reset} → page zoom, per site as in Chrome",
-    "devtools.open": "{tab?, side?} → open the tab's DevTools; side: right | bottom | left | window",
-    "devtools.close": "{tab?}",
-    "page.terminate": "{tab?} → end an unresponsive page (it becomes crashed; reload to recover)",
-    "page.text": "{tab?} → url, title, visible text",
-    "page.eval": "{tab?, expression} → JSON value (promises awaited)",
-    "page.screenshot": "{tab?, path} → PNG of the page viewport (works for background tabs)",
-    "window.screenshot": "{path} → PNG of the whole Kan window as the user sees it",
-    "cdp": "{tab?, method, params?} → raw Chrome DevTools Protocol call",
-    "history.search": "{query?, by?: human | agent | agent:<name>, how?, since?, until? (Unix ms), limit?} → visits, newest first",
-    "history.stats": "→ page and visit counts per source",
-    "history.import": "{profile?: Chrome profile directory, default Default} → import Chrome history (again: adds only new visits)",
-  ]
+  struct Call {
+    let params: [String: Any]
+    let caller: Caller
+    let reply: Reply
 
-  func handle(method: String, params: [String: Any], reply: @escaping Reply) {
-    timeout = (params["timeout"] as? NSNumber).map { max(0.1, $0.doubleValue / 1000) } ?? Commands.defaultTimeout
+    func string(_ key: String) -> String? { params[key] as? String }
+    func int(_ key: String) -> Int? { params[key] as? Int }
+    func flag(_ key: String) -> Bool { params[key] as? Bool ?? false }
+    /// For required parameters; validation has already checked they are there.
+    func required(_ key: String) -> String { string(key) ?? "" }
+  }
+
+  private var handlers: [String: Handler] = [:]
+
+  init(window: BrowserWindowController) {
+    self.window = window
+    register()
+    assert(Set(handlers.keys) == Set(CommandTable.byName.keys),
+           "commands without handler: \(Set(CommandTable.byName.keys).subtracting(handlers.keys)); "
+             + "handlers without command: \(Set(handlers.keys).subtracting(CommandTable.byName.keys))")
+  }
+
+  // MARK: Dispatch
+
+  func handle(method: String, params: [String: Any], caller: Caller, reply: @escaping Reply) {
+    guard let spec = CommandTable.byName[method], let handler = handlers[method] else {
+      return reply(.failure(RPCError("unknown command \(method); see kan help")))
+    }
+    let checked: [String: Any]
+    switch CommandTable.validate(spec, params) {
+    case .success(let values): checked = values
+    case .failure(let error): return reply(.failure(RPCError(error.message)))
+    }
+    timeout = (checked["timeout"] as? Int).map { max(0.1, Double($0) / 1000) } ?? Commands.defaultTimeout
     do {
-      switch method {
-      case "app.info":
-        reply(.success([
-          "version": "0.0.1",
-          "cdpPort": Int(cdpPort),
-          "defaultBrowser": AppDelegate.isDefaultBrowser,
-          "methods": Commands.methods,
-        ]))
-      case "app.key":
-        let events = try KeyInput.events(for: try string(params, "keys"), window: window.window)
-        // Reply first: the shortcut may close tabs or quit the app.
-        reply(.success(true))
-        DispatchQueue.main.async { events.forEach { NSApp.sendEvent($0) } }
-      case "tabs.list":
-        reply(.success(window.tabs.map(describe)))
-      case "tabs.open":
-        let url = AddressInput.resolve(try string(params, "url"))
-        let background = params["background"] as? Bool ?? false
-        let tab = window.openTab(url: url, foreground: !background, after: window.activeTab,
-                                 how: .agent, actor: actor(params))
-        reply(.success(describe(tab)))
-      case "tabs.activate":
-        let tab = try target(params, required: true)
-        window.select(index: window.tabs.firstIndex { $0 === tab }!)
-        reply(.success(describe(tab)))
-      case "tabs.discard" where params["tab"] == nil:
-        window.discardOne { [weak self] tab in
-          reply(.success(tab.map { self?.describe($0) ?? [:] } ?? NSNull()))
-        }
-      case "tabs.discard":
-        let tab = try target(params, required: true)
-        guard tab.devtools == nil else { throw RPCError("tab \(tab.id) has DevTools open") }
-        guard tab.browser.discard() else {
-          throw RPCError(tab === window.activeTab ? "cannot discard the visible tab" : "tab \(tab.id) is not loaded")
-        }
-        reply(.success(describe(tab)))
-      case "tabs.close":
-        window.close(tab: try target(params, required: true))
-        reply(.success(true))
-      case "page.navigate":
-        let tab = try target(params)
-        tab.intent = (.agent, actor(params))
-        tab.browser.loadURL(AddressInput.resolve(try string(params, "url")))
-        reply(.success(describe(tab)))
-      case "page.back":
-        let tab = try target(params)
-        tab.intent = (.backForward, actor(params))
-        tab.browser.goBack()
-        reply(.success(describe(tab)))
-      case "page.forward":
-        let tab = try target(params)
-        tab.intent = (.backForward, actor(params))
-        tab.browser.goForward()
-        reply(.success(describe(tab)))
-      case "page.reload":
-        let tab = try target(params); tab.browser.reload(); reply(.success(describe(tab)))
-      case "page.zoom":
-        let tab = try target(params)
-        guard tab.browser.loaded else { throw RPCError("tab \(tab.id) is not loaded; activate it first") }
-        let steps: [String: KanZoom] = ["in": .in, "out": .out, "reset": .reset]
-        guard let name = params["zoom"] as? String, let step = steps[name] else {
-          throw RPCError("zoom must be in, out or reset")
-        }
-        window.zoom(tab, step)
-        reply(.success(describe(tab)))
-      case "devtools.open", "devtools.close":
-        let tab = try target(params)
-        if let name = params["side"] as? String {
-          guard let side = DevToolsDock.Side(rawValue: name) else { throw RPCError("side must be right, bottom, left or window") }
-          window.setDevToolsSide(side)
-        }
-        window.setDevTools(tab, open: method == "devtools.open")
-        reply(.success(["tab": tab.id, "side": window.devToolsSide.rawValue]))
-      case "history.search":
-        guard let history = window.history else { throw RPCError("history is unavailable") }
-        let number = { (key: String) in (params[key] as? NSNumber)?.int64Value }
-        reply(.success(try history.search(
-          query: params["query"] as? String, actor: params["by"] as? String, how: params["how"] as? String,
-          since: number("since"), until: number("until"), limit: Int(number("limit") ?? 50))))
-      case "history.stats":
-        guard let history = window.history else { throw RPCError("history is unavailable") }
-        reply(.success(try history.stats()))
-      case "history.import":
-        guard let history = window.history else { throw RPCError("history is unavailable") }
-        let profile = params["profile"] as? String ?? "Default"
-        guard !profile.contains("/"), !profile.hasPrefix(".") else { throw RPCError("bad profile name") }
-        // Tens of thousands of rows: off the main thread, on its own connection.
-        let path = history.db.path
-        DispatchQueue.global(qos: .userInitiated).async {
-          let result = Result { try ChromeImport.run(profile: profile, into: try KanDB(path: path)) }
-          DispatchQueue.main.async {
-            reply(result.map { ["source": "chrome:\(profile)", "visits": $0.visits, "pages": $0.pages,
-                                "skipped": $0.skipped] as Any }
-                    .mapError { RPCError("\($0)") })
-          }
-        }
-      case "page.terminate":
-        let tab = try target(params)
-        guard window.terminatePage(tab) else {
-          throw RPCError("tab \(tab.id) is not unresponsive (state: \(Commands.stateName(tab)))")
-        }
-        reply(.success(describe(tab)))
-      case "page.text":
-        let tab = try target(params)
-        evaluate(tab, "document.body ? document.body.innerText : ''") { result in
-          reply(result.map { ["tab": tab.id, "url": tab.browser.url, "title": tab.browser.title, "text": $0] })
-        }
-      case "page.eval":
-        evaluate(try target(params), try string(params, "expression"), reply: reply)
-      case "page.screenshot":
-        let tab = try target(params)
-        let path = (try string(params, "path") as NSString).expandingTildeInPath
-        cdp(tab, "Page.captureScreenshot", ["format": "png"]) { result in
-          reply(result.flatMap { value in
-            guard let base64 = (value as? [String: Any])?["data"] as? String,
-                  let data = Data(base64Encoded: base64) else { return .failure(RPCError("no image data")) }
-            return Commands.write(data, to: path)
-          })
-        }
-      case "window.screenshot":
-        let path = (try string(params, "path") as NSString).expandingTildeInPath
-        guard let window = window.window,
-              let image = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(window.windowNumber),
-                                                  [.boundsIgnoreFraming, .bestResolution]),
-              let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-        else { throw RPCError("window capture failed") }
-        reply(Commands.write(data, to: path))
-      case "cdp":
-        cdp(try target(params), try string(params, "method"), params["params"] as? [String: Any] ?? [:], reply: reply)
-      default:
-        reply(.failure(RPCError("unknown method: \(method)")))
-      }
+      try handler.run(Call(params: checked, caller: caller, reply: reply))
     } catch let error as RPCError {
       reply(.failure(error))
     } catch let error as KeyInput.ParseError {
@@ -182,6 +85,258 @@ final class Commands {
       reply(.failure(RPCError("\(error)")))
     }
   }
+
+  /// Whether a menu item running the command with these arguments is enabled.
+  func isEnabled(_ method: String, _ params: [String: Any]) -> Bool {
+    handlers[method]?.enabled(params) ?? false
+  }
+
+  private func on(_ name: String, enabled: @escaping ([String: Any]) -> Bool = { _ in true },
+                  _ run: @escaping (Call) throws -> Void) {
+    handlers[name] = Handler(enabled: enabled, run: run)
+  }
+
+  // MARK: Commands
+
+  private func register() {
+    let window = self.window
+    let active = { window.activeTab }
+
+    // app
+    on("app.info") { call in
+      call.reply(.success(["version": "0.0.1", "cdpPort": Int(cdpPort),
+                           "defaultBrowser": AppDelegate.isDefaultBrowser]))
+    }
+    on("app.commands") { call in call.reply(.success(CommandTable.json)) }
+    on("app.key") { call in
+      let events = try KeyInput.events(for: call.required("keys"), window: window.window)
+      // Reply first: the shortcut may close tabs or quit the app.
+      call.reply(.success(true))
+      DispatchQueue.main.async { events.forEach { NSApp.sendEvent($0) } }
+    }
+    on("app.default-browser", enabled: { _ in !AppDelegate.isDefaultBrowser }) { call in
+      AppDelegate.makeDefaultBrowser()
+      call.reply(.success(true))
+    }
+
+    // tab
+    on("tab.list") { [unowned self] call in call.reply(.success(window.tabs.map(self.describe))) }
+    on("tab.open") { [unowned self] call in
+      guard let text = call.string("url") else {
+        return call.reply(.success(self.describe(window.newTab())))  // blank, cursor in the address bar
+      }
+      let tab = window.openTab(url: AddressInput.resolve(text), foreground: !call.flag("background"), after: active(),
+                               how: call.caller.how, actor: call.caller.actor)
+      call.reply(.success(self.describe(tab)))
+    }
+    on("tab.show") { [unowned self] call in
+      let tab = try self.target(call)
+      window.show(tab)
+      call.reply(.success(self.describe(tab)))
+    }
+    on("tab.close", enabled: { _ in active() != nil }) { [unowned self] call in
+      let tab = try self.target(call)
+      window.close(tab: tab)
+      call.reply(.success(["closed": tab.id]))
+    }
+    on("tab.reopen", enabled: { _ in window.canReopenClosedTab }) { [unowned self] call in
+      guard let tab = window.reopenClosedTab() else { throw RPCError("no closed tab") }
+      call.reply(.success(self.describe(tab)))
+    }
+    on("tab.next", enabled: { _ in window.tabs.count > 1 }) { [unowned self] call in
+      window.selectTab(offset: 1)
+      call.reply(.success(active().map(self.describe) ?? NSNull()))
+    }
+    on("tab.previous", enabled: { _ in window.tabs.count > 1 }) { [unowned self] call in
+      window.selectTab(offset: -1)
+      call.reply(.success(active().map(self.describe) ?? NSNull()))
+    }
+    on("tab.select") { [unowned self] call in
+      let index = call.int("index") ?? 1
+      guard !window.tabs.isEmpty, index >= 1 else { throw RPCError("no tab at \(index)") }
+      // As Cmd+1…9 in Chrome: 9 is always the last tab.
+      window.select(index: index == 9 ? window.tabs.count - 1 : min(index, window.tabs.count) - 1)
+      call.reply(.success(active().map(self.describe) ?? NSNull()))
+    }
+    on("tab.discard") { [unowned self] call in
+      guard call.int("tab") != nil else {
+        return window.discardOne { tab in call.reply(.success(tab.map(self.describe) ?? NSNull())) }
+      }
+      let tab = try self.target(call)
+      guard tab.devtools == nil else { throw RPCError("tab \(tab.id) has DevTools open") }
+      guard tab.browser.discard() else {
+        throw RPCError(tab === active() ? "cannot discard the visible tab" : "tab \(tab.id) is not loaded")
+      }
+      call.reply(.success(self.describe(tab)))
+    }
+
+    // page
+    on("page.goto") { [unowned self] call in
+      let tab = try self.target(call)
+      let text = call.required("url")
+      let url = AddressInput.resolve(text)
+      // Words typed by a person that became a search are a search visit.
+      let searched = History.searchTerms(in: url) != nil && !text.contains("://")
+      tab.intent = (searched && call.caller.how == .typed ? .search : call.caller.how, call.caller.actor)
+      tab.browser.loadURL(url)
+      if case .human = call.caller, tab === active() { tab.browser.focus() }  // out of the address bar
+      call.reply(.success(self.describe(tab)))
+    }
+    on("page.back", enabled: { _ in active()?.browser.canGoBack == true }) { [unowned self] call in
+      let tab = try self.target(call)
+      tab.intent = (.backForward, call.caller.actor)
+      tab.browser.goBack()
+      call.reply(.success(self.describe(tab)))
+    }
+    on("page.forward", enabled: { _ in active()?.browser.canGoForward == true }) { [unowned self] call in
+      let tab = try self.target(call)
+      tab.intent = (.backForward, call.caller.actor)
+      tab.browser.goForward()
+      call.reply(.success(self.describe(tab)))
+    }
+    on("page.reload", enabled: { _ in active() != nil }) { [unowned self] call in
+      let tab = try self.target(call)
+      call.flag("hard") ? tab.browser.reloadIgnoringCache() : tab.browser.reload()
+      call.reply(.success(self.describe(tab)))
+    }
+    on("page.stop", enabled: { _ in active()?.browser.loading == true }) { [unowned self] call in
+      let tab = try self.target(call)
+      tab.browser.stop()
+      call.reply(.success(self.describe(tab)))
+    }
+    on("page.zoom", enabled: { params in
+      guard let browser = active()?.browser, browser.loaded else { return false }
+      switch params["zoom"] as? String {
+      case "in": return browser.canZoom(.in)
+      case "out": return browser.canZoom(.out)
+      default: return !browser.zoomIsDefault  // Actual Size: only when zoomed
+      }
+    }) { [unowned self] call in
+      let tab = try self.target(call)
+      guard tab.browser.loaded else { throw RPCError("tab \(tab.id) is not loaded; show it first") }
+      let steps: [String: KanZoom] = ["in": .in, "out": .out, "reset": .reset]
+      window.zoom(tab, steps[call.required("zoom")] ?? .reset)
+      call.reply(.success(self.describe(tab)))
+    }
+    on("page.text") { [unowned self] call in
+      let tab = try self.target(call)
+      self.evaluate(tab, "document.body ? document.body.innerText : ''") { result in
+        call.reply(result.map { ["tab": tab.id, "url": tab.browser.url, "title": tab.browser.title, "text": $0] })
+      }
+    }
+    on("page.eval") { [unowned self] call in
+      self.evaluate(try self.target(call), call.required("expression"), reply: call.reply)
+    }
+    on("page.shot") { [unowned self] call in
+      let tab = try self.target(call)
+      let path = (call.required("path") as NSString).expandingTildeInPath
+      self.cdp(tab, "Page.captureScreenshot", ["format": "png"]) { result in
+        call.reply(result.flatMap { value in
+          guard let base64 = (value as? [String: Any])?["data"] as? String,
+                let data = Data(base64Encoded: base64) else { return .failure(RPCError("no image data")) }
+          return Commands.write(data, to: path)
+        })
+      }
+    }
+    on("page.wait") { [unowned self] call in
+      let tab = try self.target(call)
+      window.waitForPage(tab)
+      call.reply(.success(self.describe(tab)))
+    }
+    on("page.kill") { [unowned self] call in
+      let tab = try self.target(call)
+      guard window.terminatePage(tab) else {
+        throw RPCError("tab \(tab.id) is not unresponsive (state: \(Commands.stateName(tab)))")
+      }
+      call.reply(.success(self.describe(tab)))
+    }
+    on("page.source", enabled: { _ in active().map(BrowserWindowController.canViewSource) ?? false }) {
+      [unowned self] call in
+      let tab = try self.target(call)
+      guard let source = window.viewSource(of: tab) else { throw RPCError("tab \(tab.id) has no source to show") }
+      call.reply(.success(self.describe(source)))
+    }
+
+    // devtools
+    on("devtools.open") { [unowned self] call in
+      let tab = try self.target(call)
+      if let side = call.string("side").flatMap(DevToolsDock.Side.init(rawValue:)) { window.setDevToolsSide(side) }
+      window.setDevTools(tab, open: true)
+      call.reply(.success(["tab": tab.id, "side": window.devToolsSide.rawValue]))
+    }
+    on("devtools.close") { [unowned self] call in
+      let tab = try self.target(call)
+      window.setDevTools(tab, open: false)
+      call.reply(.success(["tab": tab.id]))
+    }
+    on("devtools.toggle", enabled: { _ in active() != nil }) { [unowned self] call in
+      let tab = try self.target(call)
+      let open = tab.devtools == nil
+      window.setDevTools(tab, open: open)
+      call.reply(.success(["tab": tab.id, "open": open]))
+    }
+    on("devtools.inspect", enabled: { _ in active() != nil }) { [unowned self] call in
+      let tab = try self.target(call)
+      window.inspectElements(in: tab)
+      call.reply(.success(["tab": tab.id]))
+    }
+    on("devtools.console", enabled: { _ in active() != nil }) { [unowned self] call in
+      let tab = try self.target(call)
+      window.showConsole(in: tab)
+      call.reply(.success(["tab": tab.id]))
+    }
+
+    // history
+    on("history.search") { call in
+      guard let history = window.history else { throw RPCError("history is unavailable") }
+      call.reply(.success(try history.search(
+        query: call.string("query"), actor: call.string("by"), how: call.string("how"),
+        since: call.int("since").map(Int64.init), until: call.int("until").map(Int64.init),
+        limit: call.int("limit") ?? 50)))
+    }
+    on("history.stats") { call in
+      guard let history = window.history else { throw RPCError("history is unavailable") }
+      call.reply(.success(try history.stats()))
+    }
+    on("history.import") { call in
+      guard let history = window.history else { throw RPCError("history is unavailable") }
+      let profile = call.string("profile") ?? "Default"
+      guard !profile.contains("/"), !profile.hasPrefix(".") else { throw RPCError("bad profile name") }
+      // Tens of thousands of rows: off the main thread, on its own connection.
+      let path = history.db.path
+      DispatchQueue.global(qos: .userInitiated).async {
+        let result = Result { try ChromeImport.run(profile: profile, into: try KanDB(path: path)) }
+        DispatchQueue.main.async {
+          call.reply(result.map { ["source": "chrome:\(profile)", "visits": $0.visits, "pages": $0.pages,
+                                   "skipped": $0.skipped] as Any }
+            .mapError { RPCError("\($0)") })
+        }
+      }
+    }
+
+    // window
+    on("window.shot") { call in
+      let path = (call.required("path") as NSString).expandingTildeInPath
+      guard let nsWindow = window.window,
+            let image = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(nsWindow.windowNumber),
+                                                [.boundsIgnoreFraming, .bestResolution]),
+            let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+      else { throw RPCError("window capture failed") }
+      call.reply(Commands.write(data, to: path))
+    }
+    on("window.address") { call in
+      window.focusAddress()
+      call.reply(.success(true))
+    }
+
+    // cdp
+    on("cdp.call") { [unowned self] call in
+      let params = call.params["params"] as? [String: Any] ?? [:]
+      self.cdp(try self.target(call), call.required("method"), params, reply: call.reply)
+    }
+  }
+
+  // MARK: Helpers
 
   private static func write(_ data: Data, to path: String) -> Result<Any, RPCError> {
     do {
@@ -218,28 +373,14 @@ final class Commands {
     return info
   }
 
-  private func string(_ params: [String: Any], _ key: String) throws -> String {
-    guard let value = params[key] as? String, !value.isEmpty else { throw RPCError("missing \(key)") }
-    return value
-  }
-
-  /// `tab` param, or the active tab when omitted (unless required).
-  /// An agent using a tab counts as activity, so it is not discarded mid-task.
-  /// Who is calling, for history. Pages opened or navigated through these
-  /// methods are recorded as opened by an agent: agent:<name> when the request
-  /// names itself in `actor` (the CLI passes $KAN_AGENT), else "agent".
-  private func actor(_ params: [String: Any]) -> String {
-    guard let name = params["actor"] as? String, !name.isEmpty else { return "agent" }
-    return "agent:" + name
-  }
-
-  private func target(_ params: [String: Any], required: Bool = false) throws -> Tab {
-    if let id = (params["tab"] as? NSNumber)?.intValue {
+  /// The `tab` parameter, or the tab the user sees. Naming a tab counts as
+  /// using it, so a tab an agent works in is the last to be discarded.
+  private func target(_ call: Call) throws -> Tab {
+    if let id = call.int("tab") {
       guard let tab = window.tab(id: id) else { throw RPCError("no tab \(id)") }
       tab.lastActive = Date()
       return tab
     }
-    if required { throw RPCError("missing tab") }
     guard let tab = window.activeTab else { throw RPCError("no open tab") }
     return tab
   }

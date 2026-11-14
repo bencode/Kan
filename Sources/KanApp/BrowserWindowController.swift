@@ -84,9 +84,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   private let toolbar = FillView()
   private let content = NSView()
   private let devTools = DevToolsDock()
-  private lazy var backButton = IconButton(symbol: "chevron.left", label: "Back", target: self, action: #selector(goBack(_:)))
-  private lazy var forwardButton = IconButton(symbol: "chevron.right", label: "Forward", target: self, action: #selector(goForward(_:)))
-  private lazy var reloadButton = IconButton(symbol: "arrow.clockwise", label: "Reload", target: self, action: #selector(reloadOrStop(_:)))
+  /// Runs a command from the command table as the person (set by
+  /// AppDelegate). Toolbar, tab strip and page buttons go through it, like
+  /// the menus, so every action they take is a named command.
+  var run: (_ command: String, _ params: [String: Any]) -> Void = { _, _ in }
+
+  private lazy var backButton = IconButton(symbol: "chevron.left", label: "Back", target: self, action: #selector(backClicked))
+  private lazy var forwardButton = IconButton(symbol: "chevron.right", label: "Forward", target: self,
+                                              action: #selector(forwardClicked))
+  private lazy var reloadButton = IconButton(symbol: "arrow.clockwise", label: "Reload", target: self,
+                                             action: #selector(reloadClicked))
   private let address = AddressBar()
   private let zoomBubble = ZoomBubble()
   /// kan.db history; nil if the database could not be opened.
@@ -116,27 +123,26 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   // MARK: Layout
 
   private func buildLayout(in root: NSView) {
-    strip.onSelect = { [weak self] id in self?.select(id: id) }
-    strip.onClose = { [weak self] id in if let tab = self?.tab(id: id) { self?.close(tab: tab) } }
+    strip.onSelect = { [weak self] id in self?.run("tab.show", ["tab": id]) }
+    strip.onClose = { [weak self] id in self?.run("tab.close", ["tab": id]) }
     strip.onMove = { [weak self] id, index in self?.move(id: id, to: index) }
-    strip.onNewTab = { [weak self] in self?.newTab(nil) }
+    strip.onNewTab = { [weak self] in self?.run("tab.open", [:]) }
 
     toolbar.fill = Theme.page
     let line = FillView()
     line.fill = Theme.line
 
-    address.onSubmit = { [weak self] text in self?.navigate(text) }
+    address.onSubmit = { [weak self] text in self?.run("page.goto", ["url": text]) }
     address.onCancel = { [weak self] in self?.activeTab?.browser.focus() }
     address.onZoomIcon = { [weak self] in self?.showZoomBubble(autoClose: false) }
     zoomBubble.onZoom = { [weak self] step in
-      guard let self, let tab = self.activeTab else { return }
-      self.zoom(tab, step)
+      self?.run("page.zoom", ["zoom": step == .in ? "in" : step == .out ? "out" : "reset"])
     }
     zoomBubble.onClose = { [weak self] in self?.updateToolbar() }
 
-    crashedView.onReload = { [weak self] in self?.activeTab?.browser.reload() }
-    unresponsiveBar.onWait = { [weak self] in if let tab = self?.activeTab { self?.waitForPage(tab) } }
-    unresponsiveBar.onEnd = { [weak self] in if let tab = self?.activeTab { _ = self?.terminatePage(tab) } }
+    crashedView.onReload = { [weak self] in self?.run("page.reload", [:]) }
+    unresponsiveBar.onWait = { [weak self] in self?.run("page.wait", [:]) }
+    unresponsiveBar.onEnd = { [weak self] in self?.run("page.kill", [:]) }
     crashedView.isHidden = true
     unresponsiveBar.isHidden = true
 
@@ -262,10 +268,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     } else {
       tab.browser.focus()
     }
-  }
-
-  func select(id: Int) {
-    if let index = tabs.firstIndex(where: { $0.id == id }), index != activeIndex { select(index: index) }
   }
 
   func close(tab: Tab) {
@@ -454,6 +456,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
        History.samePage(current, url) {
       return
     }
+    // A restored tab (relaunch, Reopen Closed Tab) shows a page already
+    // visited; as in Chrome, that is not a new visit.
+    if intent?.how == .restore {
+      tab.visitURL = url
+      tab.visitTime = Date()
+      return
+    }
     let how: History.How
     if let intent {
       how = intent.how
@@ -514,46 +523,39 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
   // MARK: Actions
 
-  private func navigate(_ text: String) {
-    let url = AddressInput.resolve(text)
-    let how: History.How = History.searchTerms(in: url) != nil && !text.contains("://") ? .search : .typed
-    if let tab = activeTab {
-      tab.intent = (how, "human")
-      tab.browser.loadURL(url)
-      tab.browser.focus()
-    } else {
-      openTab(url: url, foreground: true, how: how)
-    }
-  }
+  // MARK: Actions (run through Commands)
 
-  @objc func newTab(_ sender: Any?) {
+  @objc private func backClicked() { run("page.back", [:]) }
+  @objc private func forwardClicked() { run("page.forward", [:]) }
+  /// The toolbar button is Stop while loading, else Reload.
+  @objc private func reloadClicked() { run(activeTab?.browser.loading == true ? "page.stop" : "page.reload", [:]) }
+
+  /// A blank tab with the cursor in the address bar (File > New Tab).
+  @discardableResult
+  func newTab() -> Tab {
     openTab(url: "about:blank", foreground: true, after: activeTab)
   }
 
-  @objc func reopenClosedTab(_ sender: Any?) {
-    guard let url = closedURLs.popLast() else { return }
-    openTab(url: url, foreground: true, after: activeTab, how: .restore)
+  var canReopenClosedTab: Bool { !closedURLs.isEmpty }
+
+  @discardableResult
+  func reopenClosedTab() -> Tab? {
+    guard let url = closedURLs.popLast() else { return nil }
+    return openTab(url: url, foreground: true, after: activeTab, how: .restore)
   }
 
-  @objc func focusAddress(_ sender: Any?) { address.focus() }
+  func focusAddress() { address.focus() }
 
-  @objc func closeTab(_ sender: Any?) {
-    if let tab = activeTab { close(tab: tab) }
+  /// Show a tab; clicking the tab already shown changes nothing.
+  func show(_ tab: Tab) {
+    if let index = tabs.firstIndex(where: { $0 === tab }), index != activeIndex { select(index: index) }
   }
 
-  /// The toolbar button: Stop while loading, else Reload.
-  @objc func reloadOrStop(_ sender: Any?) {
-    guard let browser = activeTab?.browser else { return }
-    browser.loading ? browser.stop() : browser.reload()
+  /// Next (1) or previous (-1) tab, wrapping around.
+  func selectTab(offset: Int) {
+    guard !tabs.isEmpty else { return }
+    select(index: ((activeIndex + offset) % tabs.count + tabs.count) % tabs.count)
   }
-
-  @objc func reload(_ sender: Any?) { activeTab?.browser.reload() }
-  @objc func forceReload(_ sender: Any?) { activeTab?.browser.reloadIgnoringCache() }
-  @objc func stopLoading(_ sender: Any?) { activeTab?.browser.stop() }
-
-  @objc func zoomIn(_ sender: Any?) { activeTab.map { zoom($0, .in) } }
-  @objc func zoomOut(_ sender: Any?) { activeTab.map { zoom($0, .out) } }
-  @objc func actualSize(_ sender: Any?) { activeTab.map { zoom($0, .reset) } }
 
   /// Zoom a tab's page. Chromium keeps zoom per site, so other tabs on the
   /// same host follow. Shared by the menu, the zoom bubble and page.zoom.
@@ -573,16 +575,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
                     canZoomOut: browser.canZoom(.out), relativeTo: address.zoomIcon, autoClose: autoClose)
   }
 
+  /// Web pages and files have source to show; blank and view-source tabs do not.
+  static func canViewSource(_ tab: Tab) -> Bool { History.isRecorded(tab.browser.url) }
+
   /// View Source (Opt+Cmd+U): the page's source in a new tab, as in Chrome.
-  @objc func viewSource(_ sender: Any?) {
-    guard let tab = activeTab, case let url = tab.browser.url, !url.isEmpty, !url.hasPrefix("view-source:") else { return }
-    openTab(url: "view-source:" + url, foreground: true, after: tab)
+  func viewSource(of tab: Tab) -> Tab? {
+    guard BrowserWindowController.canViewSource(tab) else { return nil }
+    return openTab(url: "view-source:" + tab.browser.url, foreground: true, after: tab)
   }
 
   /// Inspect Elements (Opt+Cmd+C): DevTools on Elements with the element
   /// picker toggled, as in Chrome.
-  @objc func inspectElements(_ sender: Any?) {
-    guard let tab = activeTab else { return }
+  func inspectElements(in tab: Tab) {
     runInDevTools(tab, """
       async UI => {
         await UI.ViewManager.ViewManager.instance().showView('elements');
@@ -592,16 +596,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   }
 
   /// JavaScript Console (Opt+Cmd+J): DevTools on the Console panel.
-  @objc func showJavaScriptConsole(_ sender: Any?) {
-    guard let tab = activeTab else { return }
+  func showConsole(in tab: Tab) {
     runInDevTools(tab, "UI => UI.ViewManager.ViewManager.instance().showView('console')")
-  }
-
-  @objc func goBack(_ sender: Any?) { activeTab?.browser.goBack() }
-  @objc func goForward(_ sender: Any?) { activeTab?.browser.goForward() }
-  @objc func toggleDevTools(_ sender: Any?) {
-    guard let tab = activeTab else { return }
-    setDevTools(tab, open: tab.devtools == nil)
   }
 
   /// Open or close a tab's DevTools. Shared by Cmd+Opt+I, the DevTools window's
@@ -769,34 +765,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   private func updateDevTools() {
     for tab in tabs { tab.devtools?.setHidden(tab !== activeTab) }
     devTools.setShown(activeTab?.devtools != nil)
-  }
-
-  @objc func nextTab(_ sender: Any?) {
-    guard !tabs.isEmpty else { return }
-    select(index: (activeIndex + 1) % tabs.count)
-  }
-
-  @objc func previousTab(_ sender: Any?) {
-    guard !tabs.isEmpty else { return }
-    select(index: (activeIndex - 1 + tabs.count) % tabs.count)
-  }
-
-  @objc func selectNumberedTab(_ sender: NSMenuItem) {
-    select(index: sender.tag == 9 ? tabs.count - 1 : sender.tag - 1)
-  }
-}
-
-extension BrowserWindowController: NSMenuItemValidation {
-  /// Greyed out when they would do nothing, as in Chrome.
-  func validateMenuItem(_ item: NSMenuItem) -> Bool {
-    switch item.action {
-    case #selector(stopLoading(_:)): return activeTab?.browser.loading == true
-    case #selector(viewSource(_:)): return !(activeTab?.browser.url.isEmpty ?? true)
-    case #selector(zoomIn(_:)): return activeTab?.browser.canZoom(.in) == true
-    case #selector(zoomOut(_:)): return activeTab?.browser.canZoom(.out) == true
-    case #selector(actualSize(_:)): return activeTab.map { !$0.browser.zoomIsDefault } ?? false
-    default: return true
-    }
   }
 }
 

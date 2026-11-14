@@ -1,41 +1,9 @@
 import Foundation
 import KanRPC
 
-let usage = """
-  kan — drive the Kan browser
-
-  kan tabs                          list tabs
-  kan open <url> [--background]     open a tab
-  kan activate <tab>                show a tab to the user
-  kan close <tab>                   close a tab
-  kan discard [tab]                 free a background tab's memory (reloads when used);
-                                    no tab: the one memory pressure would pick
-  kan goto <url> [--tab N]          navigate a tab (default: active)
-  kan back | forward | reload [--tab N]   (reload also recovers a crashed tab)
-  kan zoom in|out|reset [--tab N]   page zoom, per site as in Chrome
-  kan kill [--tab N]                end an unresponsive page
-  kan devtools [on|off|right|bottom|left|window] [--tab N]
-                                    open / close DevTools, or open it on a side
-  kan text [--tab N]                visible text of a page
-  kan eval <js> [--tab N]           evaluate JS, print the JSON result
-  kan shot <file.png> [--tab N]     screenshot a page viewport
-  kan winshot <file.png>            screenshot the whole Kan window
-  kan cdp <Method> [json] [--tab N] raw DevTools Protocol call
-  kan call <method> [json]          raw Kan RPC call
-  kan key <combo>                   press a Kan shortcut, e.g. cmd+t, cmd+shift+t, cmd+l
-  kan info                          version, CDP port, all RPC methods
-  kan history [text] [--by human|agent] [--limit N]
-                                    visits, newest first; text matches title or URL
-  kan history stats                 page and visit counts per source
-  kan history import-chrome [profile]   import Chrome history (profile dir, default Default)
-
-  --timeout S   give up on a page call after S seconds (default 30)
-  $KAN_AGENT    name of the calling agent; pages it opens are recorded in
-                history as opened by agent:<name>
-
-  Output is JSON. Exit code 1 on error. Socket: $KAN_SOCKET or
-  ~/Library/Application Support/Kan/kan.sock
-  """
+// `kan <group> <verb> [args] [--options]`: a thin client of Kan's command
+// table (Sources/KanRPC/CommandTable.swift). Parsing and help come from the
+// table, so every command Kan has is here, named the same way.
 
 func fail(_ message: String) -> Never {
   FileHandle.standardError.write(Data("kan: \(message)\n".utf8))
@@ -69,97 +37,143 @@ func printJSON(_ value: Any) {
   print(String(data: data, encoding: .utf8) ?? "null")
 }
 
-func parseObject(_ text: String) -> [String: Any] {
-  guard let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else {
-    fail("expected a JSON object: \(text)")
-  }
-  return object
+// MARK: Help
+
+func usage(_ spec: CommandSpec) -> String {
+  var line = "kan \(spec.group) \(spec.verb)"
+  for p in spec.params where p.positional { line += p.required ? " <\(p.name)>" : " [\(p.name)]" }
+  for p in spec.params where !p.positional { line += p.kind == .bool ? " [--\(p.name)]" : " [--\(p.name) …]" }
+  return line
 }
+
+func help(_ spec: CommandSpec) -> String {
+  var text = "\(usage(spec))\n  \(spec.summary)\n"
+  if let alias = spec.alias { text += "  also: kan \(alias)\n" }
+  for p in spec.params {
+    var kind = ""
+    if case .choice(let choices) = p.kind { kind = " (\(choices.joined(separator: " | ")))" }
+    text += "    \(p.positional ? p.name : "--" + p.name)\(kind): \(p.summary)\n"
+  }
+  return text
+}
+
+let overview: String = {
+  var text = "kan — drive the Kan browser\n\nkan <group> <verb> [args] [--options]\n\ngroups:\n"
+  for group in CommandTable.groups { text += "  \(group.name.padding(toLength: 10, withPad: " ", startingAt: 0))\(group.summary)\n" }
+  text += "\nshortcuts:\n"
+  for spec in CommandTable.all where spec.alias != nil {
+    text += "  kan \(spec.alias!.padding(toLength: 6, withPad: " ", startingAt: 0)) = kan \(spec.group) \(spec.verb)\n"
+  }
+  text += """
+
+    kan help <group>          the group's commands
+    kan help <group> <verb>   one command
+
+    --tab N        the tab to act on (default: the one the user sees)
+    --timeout S    give up on page calls after S seconds (default 30)
+    $KAN_AGENT     your name; pages you open are recorded in history as agent:<name>
+
+    Output is JSON. Exit code 1 on error. Socket: $KAN_SOCKET or
+    ~/Library/Application Support/Kan/kan.sock
+    """
+  return text
+}()
+
+func groupHelp(_ group: String) -> String {
+  let specs = CommandTable.all.filter { $0.group == group }
+  guard !specs.isEmpty else { fail("no group \(group)\n\n\(overview)") }
+  let width = specs.map { usage($0).count }.max() ?? 0
+  return specs.map { usage($0).padding(toLength: width + 2, withPad: " ", startingAt: 0) + $0.summary }
+    .joined(separator: "\n") + "\n\nkan help \(group) <verb> for details"
+}
+
+// MARK: Arguments
 
 var args = Array(CommandLine.arguments.dropFirst())
-var params: [String: Any] = [:]
-if let i = args.firstIndex(of: "--tab") {
-  guard i + 1 < args.count, let n = Int(args[i + 1]) else { fail("--tab needs a number") }
-  params["tab"] = n
-  args.removeSubrange(i...i + 1)
-}
-if let i = args.firstIndex(of: "--timeout") {
-  guard i + 1 < args.count, let seconds = Double(args[i + 1]), seconds > 0 else { fail("--timeout needs seconds") }
-  params["timeout"] = Int(seconds * 1000)
-  args.removeSubrange(i...i + 1)
-}
-for flag in ["--by", "--limit"] {
-  guard let i = args.firstIndex(of: flag) else { continue }
-  guard i + 1 < args.count else { fail("\(flag) needs a value") }
-  let value = args[i + 1]
-  params[String(flag.dropFirst(2))] = flag == "--limit" ? (Int(value) ?? 50) as Any : value
-  args.removeSubrange(i...i + 1)
-}
-if let agent = ProcessInfo.processInfo.environment["KAN_AGENT"], !agent.isEmpty { params["actor"] = agent }
-if let i = args.firstIndex(of: "--background") {
-  params["background"] = true
-  args.remove(at: i)
-}
 
-func arg(_ i: Int, _ name: String) -> String {
-  guard args.count > i else { fail("missing <\(name)>\n\n\(usage)") }
-  return args[i]
-}
-
-func tabArg(_ i: Int) -> Int {
-  guard let n = Int(arg(i, "tab")) else { fail("tab must be a number") }
-  return n
-}
-
-switch args.first ?? "help" {
-case "tabs": printJSON(call("tabs.list", params))
-case "history":
-  switch args.count > 1 ? args[1] : "" {
-  case "stats": printJSON(call("history.stats", params))
-  case "import-chrome":
-    if args.count > 2 { params["profile"] = args[2] }
-    printJSON(call("history.import", params))
+if args.isEmpty || ["help", "-h", "--help"].contains(args[0]) {
+  switch args.count {
+  case 0, 1: print(overview)
+  case 2: print(groupHelp(args[1]))
   default:
-    if args.count > 1 { params["query"] = args.dropFirst().joined(separator: " ") }
-    printJSON(call("history.search", params))
+    guard let spec = CommandTable.byName["\(args[1]).\(args[2])"] else { fail("no command \(args[1]) \(args[2])") }
+    print(help(spec))
   }
-case "open": params["url"] = arg(1, "url"); printJSON(call("tabs.open", params))
-case "activate": params["tab"] = tabArg(1); printJSON(call("tabs.activate", params))
-case "close": params["tab"] = tabArg(1); printJSON(call("tabs.close", params))
-case "discard":
-  if args.count > 1 { params["tab"] = tabArg(1) }
-  printJSON(call("tabs.discard", params))
-case "goto": params["url"] = arg(1, "url"); printJSON(call("page.navigate", params))
-case "back": printJSON(call("page.back", params))
-case "forward": printJSON(call("page.forward", params))
-case "reload": printJSON(call("page.reload", params))
-case "zoom":
-  guard args.count > 1 else { fail("usage: kan zoom in|out|reset [--tab N]") }
-  params["zoom"] = args[1]
-  printJSON(call("page.zoom", params))
-case "kill": printJSON(call("page.terminate", params))
-case "devtools":
-  let mode = args.count > 1 ? args[1] : "on"
-  if ["right", "bottom", "left", "window"].contains(mode) { params["side"] = mode }
-  printJSON(call(mode == "off" ? "devtools.close" : "devtools.open", params))
-case "text":
-  let result = call("page.text", params) as? [String: Any] ?? [:]
-  print("# \(result["title"] ?? "")\n\(result["url"] ?? "")\n")
-  print(result["text"] as? String ?? "")
-case "eval": params["expression"] = arg(1, "js"); printJSON(call("page.eval", params))
-case "shot":
-  params["path"] = URL(fileURLWithPath: arg(1, "file.png")).path
-  printJSON(call("page.screenshot", params))
-case "winshot":
-  printJSON(call("window.screenshot", ["path": URL(fileURLWithPath: arg(1, "file.png")).path]))
-case "cdp":
-  params["method"] = arg(1, "Method")
-  if args.count > 2 { params["params"] = parseObject(args[2]) }
-  printJSON(call("cdp", params))
-case "call":
-  printJSON(call(arg(1, "method"), args.count > 2 ? parseObject(args[2]) : [:]))
-case "info": printJSON(call("app.info", [:]))
-case "key": printJSON(call("app.key", ["keys": arg(1, "combo")]))
-case "help", "-h", "--help": print(usage)
-default: fail("unknown command \(args[0])\n\n\(usage)")
+  exit(0)
 }
+
+// Which command: an alias (`kan open`) or `kan <group> <verb>`.
+let spec: CommandSpec
+if let aliased = CommandTable.byAlias[args[0]] {
+  spec = aliased
+  args.removeFirst()
+} else if args.count >= 2, let named = CommandTable.byName["\(args[0]).\(args[1])"] {
+  spec = named
+  args.removeFirst(2)
+} else if CommandTable.groups.contains(where: { $0.name == args[0] }) {
+  fail(args.count >= 2 ? "no command \(args[0]) \(args[1])\n\n\(groupHelp(args[0]))" : groupHelp(args[0]))
+} else {
+  fail("unknown command \(args[0])\n\n\(overview)")
+}
+
+func value(_ text: String, for param: Param) -> Any {
+  switch param.kind {
+  case .int:
+    // Tab ids may be written as t3, as the tab list labels them.
+    guard let n = Int(param.name == "tab" && text.hasPrefix("t") ? String(text.dropFirst()) : text) else {
+      fail("\(param.name) must be a number\n\n\(help(spec))")
+    }
+    return n
+  case .json:
+    guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) else {
+      fail("\(param.name) must be JSON\n\n\(help(spec))")
+    }
+    return object
+  case .bool:
+    return text == "true"
+  case .string, .choice:
+    return text
+  }
+}
+
+var params: [String: Any] = [:]
+if let agent = ProcessInfo.processInfo.environment["KAN_AGENT"], !agent.isEmpty { params["actor"] = agent }
+var positionals = spec.params.filter(\.positional)
+var i = 0
+while i < args.count {
+  let arg = args[i]
+  i += 1
+  if arg.hasPrefix("--"), arg.count > 2 {
+    let name = String(arg.dropFirst(2))
+    if name == "timeout" {
+      guard i < args.count, let seconds = Double(args[i]), seconds > 0 else { fail("--timeout needs seconds") }
+      params["timeout"] = Int(seconds * 1000)
+      i += 1
+      continue
+    }
+    guard let param = spec.params.first(where: { $0.name == name }) else {
+      fail("\(spec.group) \(spec.verb) has no --\(name)\n\n\(help(spec))")
+    }
+    if param.kind == .bool {
+      params[name] = true
+    } else {
+      guard i < args.count else { fail("--\(name) needs a value") }
+      params[name] = value(args[i], for: param)
+      i += 1
+    }
+    positionals.removeAll { $0.name == name }
+  } else {
+    guard !positionals.isEmpty else { fail("unexpected argument: \(arg)\n\n\(help(spec))") }
+    let param = positionals.removeFirst()
+    // The last string parameter takes the rest of the words: kan history rust async
+    let rest = param.kind == .string && positionals.isEmpty && !args[i...].contains { $0.hasPrefix("--") }
+    let text = rest ? ([arg] + args[i...]).joined(separator: " ") : arg
+    if rest { i = args.count }
+    params[param.name] = value(text, for: param)
+  }
+}
+for param in spec.params where param.required && params[param.name] == nil {
+  fail("missing <\(param.name)>\n\n\(help(spec))")
+}
+
+printJSON(call(spec.name, params))

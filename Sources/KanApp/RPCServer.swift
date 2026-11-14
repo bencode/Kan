@@ -81,7 +81,9 @@ final class RPCServer {
       let params = request["params"] as? [String: Any] ?? [:]
       group.enter()
       DispatchQueue.main.async {
-        self.commands.handle(method: method, params: params) { result in
+        // Everything on the socket is an agent; it may name itself in `actor`.
+        let caller = Caller.agent(params["actor"] as? String)
+        self.commands.handle(method: method, params: params, caller: caller) { result in
           let response: [String: Any]
           switch result {
           case .success(let value): response = ["id": id, "result": value]
