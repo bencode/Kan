@@ -47,6 +47,9 @@ final class GroupChipView: FillView {
 
   override var mouseDownCanMoveWindow: Bool { false }
 
+  /// The chip takes clicks over its label too (labels let the window move).
+  override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+
   private func apply() {
     let named = !model.name.isEmpty
     label.isHidden = !named

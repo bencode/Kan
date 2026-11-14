@@ -300,6 +300,14 @@ final class TabStripView: FillView {
 
 /// One tab: favicon (or spinner), title, close button.
 final class TabItemView: FillView {
+  /// Clicks anywhere on the tab but its close button land on the tab
+  /// itself. Its labels would otherwise take them, and labels let the
+  /// window move, so dragging a tab dragged the window.
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard let hit = super.hitTest(point) else { return nil }
+    return hit === close || hit.isDescendant(of: close) ? hit : self
+  }
+
   enum DragPhase { case began, moved, ended }
 
   var model = TabItemModel(id: 0, title: "", url: "", favicon: nil, loading: false) { didSet { apply() } }
