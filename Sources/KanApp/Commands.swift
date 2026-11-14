@@ -34,6 +34,9 @@ final class Commands {
     "page.screenshot": "{tab?, path} → PNG of the page viewport (works for background tabs)",
     "window.screenshot": "{path} → PNG of the whole Kan window as the user sees it",
     "cdp": "{tab?, method, params?} → raw Chrome DevTools Protocol call",
+    "history.search": "{query?, by?: human | agent | agent:<name>, how?, since?, until? (Unix ms), limit?} → visits, newest first",
+    "history.stats": "→ page and visit counts per source",
+    "history.import": "{profile?: Chrome profile directory, default Default} → import Chrome history (again: adds only new visits)",
   ]
 
   func handle(method: String, params: [String: Any], reply: @escaping Reply) {
@@ -57,7 +60,8 @@ final class Commands {
       case "tabs.open":
         let url = AddressInput.resolve(try string(params, "url"))
         let background = params["background"] as? Bool ?? false
-        let tab = window.openTab(url: url, foreground: !background, after: window.activeTab)
+        let tab = window.openTab(url: url, foreground: !background, after: window.activeTab,
+                                 how: .agent, actor: actor(params))
         reply(.success(describe(tab)))
       case "tabs.activate":
         let tab = try target(params, required: true)
@@ -75,12 +79,19 @@ final class Commands {
         reply(.success(true))
       case "page.navigate":
         let tab = try target(params)
+        tab.intent = (.agent, actor(params))
         tab.browser.loadURL(AddressInput.resolve(try string(params, "url")))
         reply(.success(describe(tab)))
       case "page.back":
-        let tab = try target(params); tab.browser.goBack(); reply(.success(describe(tab)))
+        let tab = try target(params)
+        tab.intent = (.backForward, actor(params))
+        tab.browser.goBack()
+        reply(.success(describe(tab)))
       case "page.forward":
-        let tab = try target(params); tab.browser.goForward(); reply(.success(describe(tab)))
+        let tab = try target(params)
+        tab.intent = (.backForward, actor(params))
+        tab.browser.goForward()
+        reply(.success(describe(tab)))
       case "page.reload":
         let tab = try target(params); tab.browser.reload(); reply(.success(describe(tab)))
       case "page.zoom":
@@ -100,6 +111,29 @@ final class Commands {
         }
         window.setDevTools(tab, open: method == "devtools.open")
         reply(.success(["tab": tab.id, "side": window.devToolsSide.rawValue]))
+      case "history.search":
+        guard let history = window.history else { throw RPCError("history is unavailable") }
+        let number = { (key: String) in (params[key] as? NSNumber)?.int64Value }
+        reply(.success(try history.search(
+          query: params["query"] as? String, actor: params["by"] as? String, how: params["how"] as? String,
+          since: number("since"), until: number("until"), limit: Int(number("limit") ?? 50))))
+      case "history.stats":
+        guard let history = window.history else { throw RPCError("history is unavailable") }
+        reply(.success(try history.stats()))
+      case "history.import":
+        guard let history = window.history else { throw RPCError("history is unavailable") }
+        let profile = params["profile"] as? String ?? "Default"
+        guard !profile.contains("/"), !profile.hasPrefix(".") else { throw RPCError("bad profile name") }
+        // Tens of thousands of rows: off the main thread, on its own connection.
+        let path = history.db.path
+        DispatchQueue.global(qos: .userInitiated).async {
+          let result = Result { try ChromeImport.run(profile: profile, into: try KanDB(path: path)) }
+          DispatchQueue.main.async {
+            reply(result.map { ["source": "chrome:\(profile)", "visits": $0.visits, "pages": $0.pages,
+                                "skipped": $0.skipped] as Any }
+                    .mapError { RPCError("\($0)") })
+          }
+        }
       case "page.terminate":
         let tab = try target(params)
         guard window.terminatePage(tab) else {
@@ -187,6 +221,14 @@ final class Commands {
 
   /// `tab` param, or the active tab when omitted (unless required).
   /// An agent using a tab counts as activity, so it is not discarded mid-task.
+  /// Who is calling, for history. Pages opened or navigated through these
+  /// methods are recorded as opened by an agent: agent:<name> when the request
+  /// names itself in `actor` (the CLI passes $KAN_AGENT), else "agent".
+  private func actor(_ params: [String: Any]) -> String {
+    guard let name = params["actor"] as? String, !name.isEmpty else { return "agent" }
+    return "agent:" + name
+  }
+
   private func target(_ params: [String: Any], required: Bool = false) throws -> Tab {
     if let id = (params["tab"] as? NSNumber)?.intValue {
       guard let tab = window.tab(id: id) else { throw RPCError("no tab \(id)") }

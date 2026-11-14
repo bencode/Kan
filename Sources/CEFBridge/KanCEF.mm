@@ -41,7 +41,7 @@
 @interface KanBrowser ()
 - (void)didCreate:(CefRefPtr<CefBrowser>)browser;
 - (void)didClose;
-- (void)updateURL:(NSString *)url;
+- (void)updateURL:(NSString *)url transition:(uint32_t)transition;
 - (void)updateTitle:(NSString *)title;
 - (void)updateLoading:(BOOL)loading back:(BOOL)back forward:(BOOL)forward;
 - (void)devToolsResult:(int)messageId success:(BOOL)success json:(NSString *)json;
@@ -171,7 +171,8 @@ class KanClient : public CefClient,
     // The display URL keeps prefixes the frame URL drops, e.g. view-source:.
     CefRefPtr<CefNavigationEntry> entry = browser->GetHost()->GetVisibleNavigationEntry();
     CefString display = entry ? entry->GetDisplayURL() : CefString();
-    [owner_ updateURL:ToNS(display.empty() ? url : display)];
+    [owner_ updateURL:ToNS(display.empty() ? url : display)
+           transition:entry ? (uint32_t)entry->GetTransitionType() : 0];
   }
   void OnFaviconURLChange(CefRefPtr<CefBrowser> browser,
                           const std::vector<CefString> &icon_urls) override {
@@ -505,7 +506,7 @@ class KanFaviconCallback : public CefDownloadImageCallback {
     [self.delegate browser:self didChangeFavicon:image];
 }
 
-- (void)updateURL:(NSString *)url {
+- (void)updateURL:(NSString *)url transition:(uint32_t)transition {
   // Drop the old site's icon when the host changes; the new page reports its own.
   if (![[NSURL URLWithString:url].host ?: @"" isEqualToString:[NSURL URLWithString:_url].host ?: @""] && _favicon) {
     _favicon = nil;
@@ -514,7 +515,11 @@ class KanFaviconCallback : public CefDownloadImageCallback {
       [self.delegate browser:self didChangeFavicon:nil];
   }
   _url = [url copy];
-  [self.delegate browserDidChangeState:self];
+  id<KanBrowserDelegate> delegate = self.delegate;
+  if ([delegate respondsToSelector:@selector(browser:didNavigateTo:transition:)]) {
+    [delegate browser:self didNavigateTo:_url transition:transition];
+  }
+  [delegate browserDidChangeState:self];
 }
 
 - (void)updateTitle:(NSString *)title {

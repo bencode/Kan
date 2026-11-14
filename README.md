@@ -60,6 +60,8 @@ kan shot page.png              # screenshot a page, background tabs included
 kan winshot window.png         # screenshot the whole window
 kan cdp Network.getCookies     # any Chrome DevTools Protocol method
 kan reload --tab 3             # also recovers a crashed tab
+kan history rust --by agent     # visits matching "rust" opened by agents (--limit N)
+kan history import-chrome      # import Chrome's history (again: adds only new visits)
 kan zoom in                    # page zoom: in | out | reset, per site as in Chrome
 kan discard 3                  # free a background tab's memory; it reloads when shown or used
 kan devtools bottom            # open DevTools: on | off | right | bottom | left | window
@@ -68,6 +70,8 @@ kan info                       # every RPC method
 ```
 
 Page calls never hang: they fail when the tab's renderer process dies and time out after 30 s (`--timeout S` to change). Each tab runs in its own Chromium renderer process, so a crashed or stuck page does not affect other tabs or the shell.
+
+History lives in `kan.db` (SQLite) in the data directory: one row per page and one per visit, with how the visit happened (typed, link, search, back/forward, from another app, restored, agent) and who opened it (`human` or `agent:<name>`, from `$KAN_AGENT`). Kan stores addresses, not page content. Reloads and redirect hops are not visits.
 
 The protocol is one JSON object per line: `{"id":1,"method":"tabs.list","params":{}}`. Every feature is added to the RPC surface first; the CLI and any UI are clients of it.
 

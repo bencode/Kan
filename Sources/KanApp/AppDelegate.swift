@@ -9,12 +9,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     window = BrowserWindowController()
+    do {
+      window.history = try History(db: KanDB())
+    } catch {
+      NSLog("[kan] history unavailable: \(error)")
+    }
     NSApp.mainMenu = buildMenu()
     // Always restore the previous session first; URLs given on the command
     // line open as extra tabs, like links opened from another app.
     if let session = SessionStore.load() { window.restore(session) }
     let urls = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }.map(AddressInput.resolve)
-    openLinks(urls + pendingURLs)
+    openLinks(urls + pendingURLs)  // from other apps or the command line
     pendingURLs = []
     if window.tabs.isEmpty { window.openTab(url: "about:blank", foreground: true) }
     window.startDiscarding()
@@ -39,7 +44,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
   }
 
   private func openLinks(_ urls: [String]) {
-    for (i, url) in urls.enumerated() { window.openTab(url: url, foreground: i == urls.count - 1) }
+    for (i, url) in urls.enumerated() {
+      window.openTab(url: url, foreground: i == urls.count - 1, how: .external)
+    }
   }
 
   // MARK: Default browser

@@ -47,6 +47,10 @@ typedef NS_ENUM(NSInteger, KanPageState) {
 /// A CDP event from this browser's page (enabled domains and bindings added
 /// with devToolsMethod), with its params as JSON.
 - (void)browser:(KanBrowser *)browser devToolsEvent:(NSString *)method params:(NSString *)json;
+/// The main frame now shows `url` (a navigation committed, including
+/// same-document ones). `transition` is Chromium's page transition: core
+/// type in the low byte (link, typed, reload…), qualifier flags above.
+- (void)browser:(KanBrowser *)browser didNavigateTo:(NSString *)url transition:(uint32_t)transition;
 @end
 
 @interface KanCEF : NSObject

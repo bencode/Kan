@@ -23,8 +23,14 @@ let usage = """
   kan call <method> [json]          raw Kan RPC call
   kan key <combo>                   press a Kan shortcut, e.g. cmd+t, cmd+shift+t, cmd+l
   kan info                          version, CDP port, all RPC methods
+  kan history [text] [--by human|agent] [--limit N]
+                                    visits, newest first; text matches title or URL
+  kan history stats                 page and visit counts per source
+  kan history import-chrome [profile]   import Chrome history (profile dir, default Default)
 
   --timeout S   give up on a page call after S seconds (default 30)
+  $KAN_AGENT    name of the calling agent; pages it opens are recorded in
+                history as opened by agent:<name>
 
   Output is JSON. Exit code 1 on error. Socket: $KAN_SOCKET or
   ~/Library/Application Support/Kan/kan.sock
@@ -81,6 +87,14 @@ if let i = args.firstIndex(of: "--timeout") {
   params["timeout"] = Int(seconds * 1000)
   args.removeSubrange(i...i + 1)
 }
+for flag in ["--by", "--limit"] {
+  guard let i = args.firstIndex(of: flag) else { continue }
+  guard i + 1 < args.count else { fail("\(flag) needs a value") }
+  let value = args[i + 1]
+  params[String(flag.dropFirst(2))] = flag == "--limit" ? (Int(value) ?? 50) as Any : value
+  args.removeSubrange(i...i + 1)
+}
+if let agent = ProcessInfo.processInfo.environment["KAN_AGENT"], !agent.isEmpty { params["actor"] = agent }
 if let i = args.firstIndex(of: "--background") {
   params["background"] = true
   args.remove(at: i)
@@ -98,6 +112,16 @@ func tabArg(_ i: Int) -> Int {
 
 switch args.first ?? "help" {
 case "tabs": printJSON(call("tabs.list", params))
+case "history":
+  switch args.count > 1 ? args[1] : "" {
+  case "stats": printJSON(call("history.stats", params))
+  case "import-chrome":
+    if args.count > 2 { params["profile"] = args[2] }
+    printJSON(call("history.import", params))
+  default:
+    if args.count > 1 { params["query"] = args.dropFirst().joined(separator: " ") }
+    printJSON(call("history.search", params))
+  }
 case "open": params["url"] = arg(1, "url"); printJSON(call("tabs.open", params))
 case "activate": params["tab"] = tabArg(1); printJSON(call("tabs.activate", params))
 case "close": params["tab"] = tabArg(1); printJSON(call("tabs.close", params))

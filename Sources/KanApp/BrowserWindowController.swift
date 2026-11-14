@@ -13,6 +13,18 @@ final class Tab {
   var devtools: KanBrowser?
   private(set) var devtoolsPending = false
   func setDevtoolsPending(_ pending: Bool) { devtoolsPending = pending }
+
+  // History bookkeeping (see browser(_:didNavigateTo:transition:)).
+  /// Why the next navigation happens, when Kan starts it (typed, restore,
+  /// agent…); nil means the page did it (a link, a form, a redirect).
+  var intent: (how: History.How, actor: String)?
+  /// The visit this tab shows, and its URL.
+  var visit: Int64?
+  var visitURL: String?
+  var visitTitle = ""
+  var visitTime = Date.distantPast
+  /// For a tab opened from another tab: the opener's visit at that moment.
+  var openerVisit: Int64?
   init(browser: KanBrowser) {
     id = Tab.nextId
     Tab.nextId += 1
@@ -76,6 +88,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   private lazy var reloadButton = IconButton(symbol: "arrow.clockwise", label: "Reload", target: self, action: #selector(reloadOrStop(_:)))
   private let address = AddressBar()
   private let zoomBubble = ZoomBubble()
+  /// kan.db history; nil if the database could not be opened.
+  var history: History?
   private let crashedView = CrashedView()
   private let unresponsiveBar = UnresponsiveBar()
 
@@ -212,11 +226,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
   @discardableResult
   func openTab(url: String, foreground: Bool, after anchor: Tab? = nil,
-               title: String? = nil, deferred: Bool = false) -> Tab {
+               title: String? = nil, deferred: Bool = false,
+               how: History.How? = nil, actor: String = "human") -> Tab {
     let browser = KanBrowser(parent: content, url: url, title: title, deferred: deferred)
-    browser.delegate = self
+    browser.delegate = self  // creation is asynchronous: set before anything commits
     browser.setHidden(true)
     let tab = Tab(browser: browser)
+    tab.intent = how.map { ($0, actor) }
     let insertAt = anchor.flatMap { a in tabs.firstIndex { $0 === a } }.map { $0 + 1 } ?? tabs.count
     tabs.insert(tab, at: insertAt)
     if activeIndex >= insertAt { activeIndex += 1 }
@@ -324,7 +340,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     let active = min(max(session.active, 0), session.urls.count - 1)
     for (i, url) in session.urls.enumerated() {
       let title = i < session.titles.count ? session.titles[i] : nil
-      openTab(url: url, foreground: false, title: title, deferred: i != active)
+      openTab(url: url, foreground: false, title: title, deferred: i != active, how: .restore)
     }
     select(index: tabs.count - session.urls.count + active)
   }
@@ -365,9 +381,52 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
   func browserDidChangeState(_ browser: KanBrowser) {
     guard let tab = tabs.first(where: { $0.browser === browser }) else { return }
+    // The title is final once loading stops; earlier it may still be the
+    // previous page's. Later changes (single-page apps) are picked up too.
+    if let url = tab.visitURL, !browser.loading, History.samePage(url, browser.url), !browser.title.isEmpty,
+       browser.title != tab.visitTitle, browser.title != browser.url {
+      tab.visitTitle = browser.title
+      history?.setTitle(browser.title, for: url)
+    }
     strip.update(tab.model)
     if tab === activeTab { updateToolbar() }
     saveSession()
+  }
+
+  /// Record a visit when a tab's page changes (priv/design/history.md).
+  /// Reloads, subframes and repeats of the same URL (a discarded tab coming
+  /// back, same-document updates) are not new visits.
+  func browser(_ browser: KanBrowser, didNavigateTo url: String, transition: UInt32) {
+    guard let tab = tabs.first(where: { $0.browser === browser }) else { return }  // not DevTools
+    let intent = tab.intent
+    tab.intent = nil
+    let core = transition & 0xFF
+    let backForward = transition & 0x0100_0000 != 0
+    guard History.isRecorded(url), core != 8, core != 3, core != 4,
+          intent != nil || backForward || url != tab.visitURL else { return }
+    // A page rewriting its own address right after loading (tracking
+    // parameters, history.replaceState) is the same visit.
+    if intent == nil, !backForward, let current = tab.visitURL, Date().timeIntervalSince(tab.visitTime) < 2,
+       History.samePage(current, url) {
+      return
+    }
+    let how: History.How
+    if let intent {
+      how = intent.how
+    } else if backForward {
+      how = .backForward
+    } else {
+      how = History.How(transition: Int64(transition)) ?? .link
+    }
+    // Followed from the page the tab showed: a link, a form, back/forward.
+    let fromPage = [.link, .form, .backForward].contains(how) && tab.visitURL != nil
+    let visit = history?.record(url: url, how: how,
+                                actor: intent?.actor ?? "human", fromVisit: fromPage ? tab.visit : nil,
+                                openerVisit: tab.visit == nil ? tab.openerVisit : nil, tab: tab.id)
+    tab.visit = visit
+    tab.visitURL = url
+    tab.visitTitle = ""
+    tab.visitTime = Date()
   }
 
   func browserDidChangePageState(_ browser: KanBrowser) {
@@ -405,18 +464,21 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
   func browser(_ browser: KanBrowser, wantsNewTabWithURL url: String, foreground: Bool) {
     let opener = tabs.first { $0.browser === browser }
-    openTab(url: url, foreground: foreground, after: opener)
+    let tab = openTab(url: url, foreground: foreground, after: opener, how: .link)
+    tab.openerVisit = opener?.visit
   }
 
   // MARK: Actions
 
   private func navigate(_ text: String) {
     let url = AddressInput.resolve(text)
+    let how: History.How = History.searchTerms(in: url) != nil && !text.contains("://") ? .search : .typed
     if let tab = activeTab {
+      tab.intent = (how, "human")
       tab.browser.loadURL(url)
       tab.browser.focus()
     } else {
-      openTab(url: url, foreground: true)
+      openTab(url: url, foreground: true, how: how)
     }
   }
 
@@ -426,7 +488,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
   @objc func reopenClosedTab(_ sender: Any?) {
     guard let url = closedURLs.popLast() else { return }
-    openTab(url: url, foreground: true, after: activeTab)
+    openTab(url: url, foreground: true, after: activeTab, how: .restore)
   }
 
   @objc func focusAddress(_ sender: Any?) { address.focus() }
