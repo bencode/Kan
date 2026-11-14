@@ -1,13 +1,19 @@
 import AppKit
 
-/// Where DevTools appear: right of the page, below it, or in a separate
-/// window. `host` holds every tab's DevTools view (the controller shows only
-/// the active tab's). Switching sides moves `host` as a whole, so DevTools
-/// keeps running and nothing reloads. Sizes per side and the window frame are
-/// remembered.
+/// Where DevTools appear: right of, below or left of the page, or in a
+/// separate window, as in Chrome. `host` holds every tab's DevTools view (the
+/// controller shows only the active tab's). Switching sides moves `host` as a
+/// whole, so DevTools keeps running and nothing reloads. Sizes per side and
+/// the window frame are remembered.
 final class DevToolsDock: NSObject, NSWindowDelegate {
   enum Side: String, CaseIterable {
-    case right, bottom, window
+    case right, bottom, left, window
+
+    /// The DevTools frontend's name for the side (its dock state).
+    var frontendName: String { self == .window ? "undocked" : rawValue }
+    init?(frontendName: String) {
+      self.init(rawValue: frontendName == "undocked" ? "window" : frontendName)
+    }
   }
 
   static let minSize: CGFloat = 220
@@ -33,18 +39,16 @@ final class DevToolsDock: NSObject, NSWindowDelegate {
 
   private(set) var side: Side = Side(rawValue: UserDefaults.standard.string(forKey: "DevToolsSide") ?? "") ?? .right
 
-
   private func size(for side: Side) -> CGFloat {
     let saved = UserDefaults.standard.double(forKey: "DevToolsSize.\(side.rawValue)")
-    return saved > 0 ? CGFloat(saved) : (side == .right ? 480 : 320)
+    return saved > 0 ? CGFloat(saved) : (side == .bottom ? 320 : 480)
   }
 
   private func setSize(_ value: CGFloat, for side: Side) {
     UserDefaults.standard.set(Double(value), forKey: "DevToolsSize.\(side.rawValue)")
   }
 
-  /// `page` must be pinned at top and leading by the caller; the dock pins its
-  /// trailing and bottom edges.
+  /// `page` must be pinned at top by the caller; the dock pins its other edges.
   func install(page: NSView, in container: NSView, below top: NSLayoutYAxisAnchor) {
     self.page = page
     self.container = container
@@ -74,11 +78,6 @@ final class DevToolsDock: NSObject, NSWindowDelegate {
     applySide()
   }
 
-  /// Toggle between the two docked sides, like Chrome's Cmd+Shift+D.
-  func toggleDockedSide() {
-    setSide(side == .bottom ? .right : .bottom)
-  }
-
   func setWindowTitle(_ title: String) {
     window?.title = "DevTools – \(title)"
   }
@@ -98,7 +97,8 @@ final class DevToolsDock: NSObject, NSWindowDelegate {
       host.autoresizingMask = [.width, .height]
       host.frame = windowContent.bounds
       windowContent.addSubview(host)
-      sideConstraints = [page.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+      sideConstraints = [page.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                         page.trailingAnchor.constraint(equalTo: container.trailingAnchor),
                          page.bottomAnchor.constraint(equalTo: container.bottomAnchor)]
       NSLayoutConstraint.activate(sideConstraints)
       divider.isHidden = true
@@ -108,13 +108,15 @@ final class DevToolsDock: NSObject, NSWindowDelegate {
     host.translatesAutoresizingMaskIntoConstraints = false
     container.addSubview(host)
     let dockHost = host
-    let vertical = side == .right
+    let vertical = side != .bottom
     divider.vertical = vertical
     let sizeConstraint = vertical ? dockHost.widthAnchor.constraint(equalToConstant: 0)
                                   : dockHost.heightAnchor.constraint(equalToConstant: 0)
     self.sizeConstraint = sizeConstraint
-    if vertical {
+    switch side {
+    case .right:
       sideConstraints = [
+        page.leadingAnchor.constraint(equalTo: container.leadingAnchor),
         page.trailingAnchor.constraint(equalTo: divider.leadingAnchor),
         page.bottomAnchor.constraint(equalTo: container.bottomAnchor),
         divider.topAnchor.constraint(equalTo: top),
@@ -125,8 +127,22 @@ final class DevToolsDock: NSObject, NSWindowDelegate {
         dockHost.topAnchor.constraint(equalTo: top),
         dockHost.bottomAnchor.constraint(equalTo: container.bottomAnchor),
       ]
-    } else {
+    case .left:
       sideConstraints = [
+        dockHost.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+        dockHost.topAnchor.constraint(equalTo: top),
+        dockHost.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        divider.leadingAnchor.constraint(equalTo: dockHost.trailingAnchor),
+        divider.topAnchor.constraint(equalTo: top),
+        divider.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        divider.widthAnchor.constraint(equalToConstant: 1),
+        page.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
+        page.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+        page.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+      ]
+    case .bottom, .window:
+      sideConstraints = [
+        page.leadingAnchor.constraint(equalTo: container.leadingAnchor),
         page.trailingAnchor.constraint(equalTo: container.trailingAnchor),
         page.bottomAnchor.constraint(equalTo: divider.topAnchor),
         divider.leadingAnchor.constraint(equalTo: container.leadingAnchor),
@@ -158,14 +174,19 @@ final class DevToolsDock: NSObject, NSWindowDelegate {
   /// Keep at least `minPage` of the page visible when the window is small.
   private func clamped(_ value: CGFloat) -> CGFloat {
     guard let container else { return value }
-    let total = side == .right ? container.bounds.width : container.bounds.height - 80
+    let total = side == .bottom ? container.bounds.height - 80 : container.bounds.width
     return max(DevToolsDock.minSize, min(value, total - DevToolsDock.minPage))
   }
 
   private func drag(to point: NSPoint) {
     guard let container, isShown, side != .window else { return }
     // The container is unflipped: y grows upward from the window bottom.
-    let raw = side == .right ? container.bounds.width - point.x : point.y
+    let raw: CGFloat
+    switch side {
+    case .right: raw = container.bounds.width - point.x
+    case .left: raw = point.x
+    case .bottom, .window: raw = point.y
+    }
     let value = clamped(raw)
     setSize(value, for: side)
     sizeConstraint?.constant = value

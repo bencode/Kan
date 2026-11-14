@@ -43,6 +43,7 @@
 - (void)updateTitle:(NSString *)title;
 - (void)updateLoading:(BOOL)loading back:(BOOL)back forward:(BOOL)forward;
 - (void)devToolsResult:(int)messageId success:(BOOL)success json:(NSString *)json;
+- (void)devToolsEvent:(NSString *)method json:(NSString *)json;
 - (void)faviconURLsChanged:(NSArray<NSString *> *)urls;
 - (void)renderProcessTerminated:(NSString *)reason;
 - (void)becameUnresponsive:(CefRefPtr<CefUnresponsiveProcessCallback>)callback;
@@ -195,6 +196,14 @@ class KanDevToolsObserver : public CefDevToolsMessageObserver {
                                                      encoding:NSUTF8StringEncoding]
                             : @"{}";
     [owner_ devToolsResult:message_id success:success json:json ?: @"{}"];
+  }
+  void OnDevToolsEvent(CefRefPtr<CefBrowser> browser, const CefString &method, const void *params,
+                       size_t params_size) override {
+    NSString *json = params ? [[NSString alloc] initWithBytes:params
+                                                       length:params_size
+                                                     encoding:NSUTF8StringEncoding]
+                            : @"{}";
+    [owner_ devToolsEvent:ToNS(method) json:json ?: @"{}"];
   }
 
  private:
@@ -617,6 +626,13 @@ class KanFaviconCallback : public CefDownloadImageCallback {
   if (!completion) return;
   [pending_ removeObjectForKey:@(messageId)];
   completion(NO, ErrorJSON([NSString stringWithFormat:@"timed out after %gs", timeout]));
+}
+
+- (void)devToolsEvent:(NSString *)method json:(NSString *)json {
+  id<KanBrowserDelegate> delegate = self.delegate;
+  if ([delegate respondsToSelector:@selector(browser:devToolsEvent:params:)]) {
+    [delegate browser:self devToolsEvent:method params:json];
+  }
 }
 
 - (void)devToolsResult:(int)messageId success:(BOOL)success json:(NSString *)json {

@@ -12,7 +12,7 @@ let usage = """
   kan goto <url> [--tab N]          navigate a tab (default: active)
   kan back | forward | reload [--tab N]   (reload also recovers a crashed tab)
   kan kill [--tab N]                end an unresponsive page
-  kan devtools [on|off|right|bottom|window] [--tab N]
+  kan devtools [on|off|right|bottom|left|window] [--tab N]
                                     open / close DevTools, or open it on a side
   kan text [--tab N]                visible text of a page
   kan eval <js> [--tab N]           evaluate JS, print the JSON result
@@ -108,7 +108,7 @@ case "reload": printJSON(call("page.reload", params))
 case "kill": printJSON(call("page.terminate", params))
 case "devtools":
   let mode = args.count > 1 ? args[1] : "on"
-  if ["right", "bottom", "window"].contains(mode) { params["side"] = mode }
+  if ["right", "bottom", "left", "window"].contains(mode) { params["side"] = mode }
   printJSON(call(mode == "off" ? "devtools.close" : "devtools.open", params))
 case "text":
   let result = call("page.text", params) as? [String: Any] ?? [:]

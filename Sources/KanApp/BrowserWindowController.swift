@@ -156,7 +156,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
       line.heightAnchor.constraint(equalToConstant: 1),
 
       content.topAnchor.constraint(equalTo: line.bottomAnchor),
-      content.leadingAnchor.constraint(equalTo: root.leadingAnchor),
 
       crashedView.topAnchor.constraint(equalTo: content.topAnchor),
       crashedView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
@@ -364,6 +363,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     if tab === activeTab { updatePageStatus() }
   }
 
+  func browser(_ browser: KanBrowser, devToolsEvent method: String, params json: String) {
+    guard method == "Runtime.bindingCalled",
+          let params = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any],
+          params["name"] as? String == "kanDevTools", let payload = params["payload"] as? String else { return }
+    devToolsFrontendMessage(from: browser, payload: payload)
+  }
+
   private func updatePageStatus() {
     let state = activeTab?.browser.pageState ?? .OK
     crashedView.isHidden = state != .crashed
@@ -451,37 +457,111 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
             let info = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any],
             let id = (info["targetInfo"] as? [String: Any])?["targetId"] as? String else { return }
       let port = Int(cdpPort)
-      let url = "http://127.0.0.1:\(port)/devtools/inspector.html?ws=127.0.0.1:\(port)/devtools/page/\(id)"
-      let devtools = KanBrowser(parent: self.devTools.host, url: url)
+      let url = "http://127.0.0.1:\(port)/devtools/inspector.html?ws=127.0.0.1:\(port)/devtools/page/\(id)&can_dock=true"
+      // Start blank so the setup below is in place before the frontend's
+      // first script runs, then load the frontend.
+      let devtools = KanBrowser(parent: self.devTools.host, url: "about:blank")
       devtools.delegate = self
       tab.devtools = devtools
       self.updateDevTools()
-      // Connected this way, the frontend treats the page as a remote device
-      // and opens a screencast pane. The page is right beside it in Kan, so
-      // turn that off; the setting persists in the profile, so this reloads
-      // the frontend once per profile at most.
-      let expression = """
-        localStorage.getItem('screencast-enabled') === 'false' ? 'ok'
-          : (localStorage.setItem('screencast-enabled', 'false'), location.reload(), 'reloaded')
-        """
-      devtools.devToolsMethod("Runtime.evaluate", params: "{\"expression\": \(Self.jsonString(expression))}",
-                              timeout: 15) { _, _ in }
+      // Bindings and new-document scripts take effect only with the Page
+      // and Runtime domains enabled in this session.
+      devtools.devToolsMethod("Page.enable", params: nil, timeout: 10) { _, _ in }
+      devtools.devToolsMethod("Runtime.enable", params: nil, timeout: 10) { _, _ in }
+      devtools.devToolsMethod("Runtime.addBinding", params: "{\"name\": \"kanDevTools\"}", timeout: 10) { _, _ in }
+      let script = Self.devToolsFrontendSetup(side: self.devTools.side)
+      devtools.devToolsMethod("Page.addScriptToEvaluateOnNewDocument",
+                              params: "{\"source\": \(Self.jsonString(script))}", timeout: 10) { [weak devtools] _, _ in
+        devtools?.loadURL(url)
+      }
+    }
+  }
+
+  /// Runs in the DevTools frontend before its own scripts.
+  ///
+  /// Loaded from the CDP port, the frontend runs in "hosted mode": its host
+  /// object (InspectorFrontendHost, which Chrome implements natively) is a
+  /// stub. `can_dock=true` in the URL turns on the Dock side controls in its
+  /// menu, which call the host's setIsDocked; the script wraps that and
+  /// closeWindow (the toolbar's close button) to report to Kan through the
+  /// `kanDevTools` CDP binding, so DevTools' own controls move Kan's dock.
+  ///
+  /// It also seeds the frontend's settings: the current side, and the
+  /// screencast pane off (a remote frontend assumes the page is on another
+  /// device; in Kan the page is right beside it).
+  private static func devToolsFrontendSetup(side: DevToolsDock.Side) -> String {
+    """
+    (() => {
+      // Seed on the first load only: a reload of this frontend (Cmd+R in
+      // DevTools) keeps whatever side was chosen since.
+      if (!sessionStorage.getItem('kanSeeded')) {
+        sessionStorage.setItem('kanSeeded', '1');
+        localStorage.setItem('screencast-enabled', 'false');
+        localStorage.setItem('currentDockState', JSON.stringify('\(side.frontendName)'));
+      }
+      const send = message => globalThis.kanDevTools && globalThis.kanDevTools(JSON.stringify(message));
+      let host;
+      Object.defineProperty(globalThis, 'InspectorFrontendHost', {
+        configurable: true,
+        get: () => host,
+        set: value => {
+          host = value;
+          if (!value) return;
+          value.setIsDocked = (docked, done) => {
+            send({dock: JSON.parse(localStorage.getItem('currentDockState') || '"right"')});
+            setTimeout(done, 0);
+          };
+          value.closeWindow = () => send({close: true});
+        },
+      });
+    })();
+    """
+  }
+
+  /// Messages from a DevTools frontend (see devToolsFrontendSetup).
+  func devToolsFrontendMessage(from browser: KanBrowser, payload: String) {
+    guard let tab = tabs.first(where: { $0.devtools === browser }),
+          let message = (try? JSONSerialization.jsonObject(with: Data(payload.utf8))) as? [String: Any] else { return }
+    if message["close"] as? Bool == true {
+      setDevTools(tab, open: false)
+    } else if let name = message["dock"] as? String, let side = DevToolsDock.Side(frontendName: name) {
+      setDevToolsSide(side)
+    }
+  }
+
+  /// Tell every open frontend the current side, so its Dock side controls
+  /// show it. A frontend already on that side does nothing.
+  private func syncFrontendDockSide() {
+    let expression = """
+      import('/devtools/ui/legacy/legacy.js')
+        .then(UI => UI.DockController.DockController.instance().setDockSide('\(devTools.side.frontendName)'))
+      """
+    for tab in tabs {
+      tab.devtools?.devToolsMethod("Runtime.evaluate", params: "{\"expression\": \(Self.jsonString(expression))}",
+                                   timeout: 10) { _, _ in }
     }
   }
 
   var devToolsSide: DevToolsDock.Side { devTools.side }
 
   func setDevToolsSide(_ side: DevToolsDock.Side) {
+    guard side != devTools.side else { return }
     devTools.setSide(side)
     updateDevTools()
+    syncFrontendDockSide()
   }
 
   @objc func dockDevToolsRight(_ sender: Any?) { setDevToolsSide(.right) }
   @objc func dockDevToolsBottom(_ sender: Any?) { setDevToolsSide(.bottom) }
+  @objc func dockDevToolsLeft(_ sender: Any?) { setDevToolsSide(.left) }
   @objc func undockDevTools(_ sender: Any?) { setDevToolsSide(.window) }
+  /// Cmd+Shift+D. The frontend decides the next side with Chrome's own rule
+  /// (back to the previous side) and reports it like any other dock change,
+  /// so this and the shortcut inside DevTools behave the same.
   @objc func toggleDevToolsDockSide(_ sender: Any?) {
-    devTools.toggleDockedSide()
-    updateDevTools()
+    let expression = "import('/devtools/ui/legacy/legacy.js').then(UI => UI.DockController.DockController.instance().toggleDockSide())"
+    activeTab?.devtools?.devToolsMethod("Runtime.evaluate", params: "{\"expression\": \(Self.jsonString(expression))}",
+                                        timeout: 10) { _, _ in }
   }
 
   private static func jsonString(_ text: String) -> String {
@@ -515,9 +595,11 @@ extension BrowserWindowController: NSMenuItemValidation {
     let sides: [Selector: DevToolsDock.Side] = [
       #selector(dockDevToolsRight(_:)): .right,
       #selector(dockDevToolsBottom(_:)): .bottom,
+      #selector(dockDevToolsLeft(_:)): .left,
       #selector(undockDevTools(_:)): .window,
     ]
     if let action = item.action, let side = sides[action] { item.state = devToolsSide == side ? .on : .off }
+    if item.action == #selector(toggleDevToolsDockSide(_:)) { return activeTab?.devtools != nil }
     return true
   }
 }

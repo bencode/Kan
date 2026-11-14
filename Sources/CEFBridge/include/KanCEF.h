@@ -37,6 +37,9 @@ typedef NS_ENUM(NSInteger, KanPageState) {
 - (void)browser:(KanBrowser *)browser didChangeFavicon:(nullable NSImage *)favicon;
 /// pageState changed (crashed, unresponsive, or recovered).
 - (void)browserDidChangePageState:(KanBrowser *)browser;
+/// A CDP event from this browser's page (enabled domains and bindings added
+/// with devToolsMethod), with its params as JSON.
+- (void)browser:(KanBrowser *)browser devToolsEvent:(NSString *)method params:(NSString *)json;
 @end
 
 @interface KanCEF : NSObject

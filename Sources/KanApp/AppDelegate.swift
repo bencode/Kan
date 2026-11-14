@@ -99,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
       item("Developer Tools", #selector(BrowserWindowController.toggleDevTools(_:)), "i", [.command, .option], target: w),
       item("Dock DevTools Right", #selector(BrowserWindowController.dockDevToolsRight(_:)), "", target: w),
       item("Dock DevTools Bottom", #selector(BrowserWindowController.dockDevToolsBottom(_:)), "", target: w),
+      item("Dock DevTools Left", #selector(BrowserWindowController.dockDevToolsLeft(_:)), "", target: w),
       item("DevTools in Separate Window", #selector(BrowserWindowController.undockDevTools(_:)), "", target: w),
       item("Switch DevTools Dock Side", #selector(BrowserWindowController.toggleDevToolsDockSide(_:)), "D", target: w),
     ])

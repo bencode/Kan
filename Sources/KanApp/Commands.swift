@@ -84,7 +84,7 @@ final class Commands {
       case "devtools.open", "devtools.close":
         let tab = try target(params)
         if let name = params["side"] as? String {
-          guard let side = DevToolsDock.Side(rawValue: name) else { throw RPCError("side must be right, bottom or window") }
+          guard let side = DevToolsDock.Side(rawValue: name) else { throw RPCError("side must be right, bottom, left or window") }
           window.setDevToolsSide(side)
         }
         window.setDevTools(tab, open: method == "devtools.open")
