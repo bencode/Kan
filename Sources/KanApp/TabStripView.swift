@@ -34,7 +34,11 @@ final class TabStripView: FillView {
   var leadingInset: CGFloat = 84 { didSet { needsLayout = true } }
   var onSelect: (Int) -> Void = { _ in }
   var onClose: (Int) -> Void = { _ in }
-  var onMove: (Int, Int) -> Void = { _, _ in }  // tab id, new index
+  /// A tab dragged to a new index (among the other tabs) and the group it
+  /// belongs to there (nil: none), decided by GroupDropRule.
+  var onMoveTab: (Int, Int, Int?) -> Void = { _, _, _ in }
+  /// A group dragged by its chip to a new unit index.
+  var onMoveGroup: (Int, Int) -> Void = { _, _ in }
   var onNewTab: () -> Void = {}
   /// The context menu for a tab (right-click).
   var tabMenu: (Int) -> NSMenu? = { _ in nil }
@@ -47,7 +51,10 @@ final class TabStripView: FillView {
   private var groupModels: [Int: GroupItemModel] = [:]
   private var order: [Int] = []
   private var activeId: Int?
-  private var dragging: (id: Int, grabOffset: CGFloat)?
+  private var dragging: (id: Int, grabOffset: CGFloat, origin: Int?)?
+  /// The last slot and group sent while dragging, to send only changes.
+  private var dropped: (index: Int, group: Int?)?
+  private var draggingGroup: (id: Int, grabOffset: CGFloat)?
   private lazy var newTabButton = IconButton(symbol: "plus", label: "New Tab", pointSize: 13,
                                              target: self, action: #selector(newTabClicked))
 
@@ -106,11 +113,15 @@ final class TabStripView: FillView {
   private func makeChip(id: Int) -> GroupChipView {
     let chip = GroupChipView(frame: NSRect(x: newTabButton.frame.minX, y: 4, width: 0, height: TabStripView.tabHeight))
     chip.onClick = { [weak self] in self?.onToggleGroup(id) }
+    chip.onDrag = { [weak self] phase, x in self?.dragGroup(id: id, phase: phase, x: x) }
     chip.onRightClick = { [weak self, weak chip] in if let chip { self?.onEditGroup(id, chip) } }
     addSubview(chip, positioned: .below, relativeTo: newTabButton)
     chips[id] = chip
     return chip
   }
+
+  /// Where Search Tabs hangs from: next to the New Tab button.
+  var searchAnchor: NSView { newTabButton }
 
   /// The chip view of a group, to anchor its editor.
   func chip(for group: Int) -> NSView? { chips[group] }
@@ -192,11 +203,12 @@ final class TabStripView: FillView {
           let w = chipWidth(id)
           // Shorter than a tab and centered on it, as Chrome draws chips.
           let frame = NSRect(x: x + GroupChipView.spacing / 2, y: y + 4, width: w, height: TabStripView.tabHeight - 8)
-          if chips[id]?.frame != frame { chips[id]?.animator().frame = frame }
+          if id != draggingGroup?.id, chips[id]?.frame != frame { chips[id]?.animator().frame = frame }
           x += w + GroupChipView.spacing
         case .tab(let id):
           let frame = NSRect(x: x, y: y, width: width, height: TabStripView.tabHeight)
-          if id != dragging?.id, views[id]?.frame != frame { views[id]?.animator().frame = frame }
+          let moving = id == dragging?.id || (views[id]?.model.group).map { $0 == draggingGroup?.id } == true
+          if !moving, views[id]?.frame != frame { views[id]?.animator().frame = frame }
           x += width
         }
       }
@@ -210,31 +222,77 @@ final class TabStripView: FillView {
     guard let view = views[id] else { return }
     switch phase {
     case .began:
-      dragging = (id, x - view.frame.minX)
+      dragging = (id, x - view.frame.minX, view.model.group)
+      dropped = nil
       view.layer?.zPosition = 1
     case .moved:
-      guard let grab = dragging?.grabOffset else { return }
+      guard let drag = dragging else { return }
       let maxX = newTabButton.frame.minX - 4 - view.frame.width
-      view.frame.origin.x = min(max(x - grab, leadingInset), maxX)
+      view.frame.origin.x = min(max(x - drag.grabOffset, leadingInset), maxX)
       // The new index: before the first shown tab whose middle is right of
       // the dragged tab's middle.
       let others = order.filter { $0 != id }
-      let next = others.first { other in
-        guard let v = views[other], !v.isHidden else { return false }
-        return v.frame.midX > view.frame.midX
+      let next = others.firstIndex { (tabFrame($0)?.midX ?? 0) > view.frame.midX } ?? others.count
+      let neighbor = { (index: Int, before: Bool) -> GroupDropRule.Neighbor? in
+        guard others.indices.contains(index), let v = self.views[others[index]],
+              let frame = self.tabFrame(others[index]) else { return nil }
+        let past = before ? frame.maxX - view.frame.midX : view.frame.midX - frame.minX
+        return GroupDropRule.Neighbor(group: v.isHidden ? nil : v.model.group, overlap: past / frame.width)
       }
-      let target = next.flatMap { order.firstIndex(of: $0) }.map { $0 > (order.firstIndex(of: id) ?? 0) ? $0 - 1 : $0 }
-        ?? order.count - 1
-      if let from = order.firstIndex(of: id), from != target {
-        order.remove(at: from)
-        order.insert(id, at: target)
-        onMove(id, target)
-        updateSeparators()
-        needsLayout = true
-      }
+      let group = GroupDropRule.group(before: neighbor(next - 1, true), after: neighbor(next, false),
+                                      origin: drag.origin)
+      guard dropped?.index != next || dropped?.group != group else { return }
+      dropped = (next, group)
+      onMoveTab(id, next, group)  // the controller re-renders the strip
     case .ended:
       dragging = nil
       view.layer?.zPosition = 0
+      needsLayout = true
+    }
+  }
+
+  /// Where tab `id` sits in the strip: its view, or for a tab in a
+  /// collapsed group, the group's chip.
+  private func tabFrame(_ id: Int) -> NSRect? {
+    guard let view = views[id] else { return nil }
+    if view.isHidden { return view.model.group.flatMap { chips[$0]?.frame } }
+    return view.frame
+  }
+
+  /// Dragging a group by its chip moves the whole group, between units.
+  private func dragGroup(id: Int, phase: TabItemView.DragPhase, x: CGFloat) {
+    guard let chip = chips[id] else { return }
+    let members = order.compactMap { views[$0] }.filter { $0.model.group == id && !$0.isHidden }
+    switch phase {
+    case .began:
+      draggingGroup = (id, x - chip.frame.minX)
+      ([chip] + members).forEach { $0.layer?.zPosition = 1 }
+    case .moved:
+      guard let grab = draggingGroup?.grabOffset else { return }
+      let dx = min(max(x - grab, leadingInset), newTabButton.frame.minX) - chip.frame.minX
+      ([chip] + members).forEach { $0.frame.origin.x += dx }
+      let mid = ((members.last?.frame.maxX ?? chip.frame.maxX) + chip.frame.minX) / 2
+      // Units without this group, in order: a tab, or a group's span.
+      var spans: [ClosedRange<CGFloat>] = []
+      var lastGroup: Int?
+      for tabId in order {
+        guard let v = views[tabId], v.model.group != id, let frame = tabFrame(tabId) else { continue }
+        if let g = v.model.group, g == lastGroup, let span = spans.last {
+          spans[spans.count - 1] = span.lowerBound...max(span.upperBound, frame.maxX)
+        } else {
+          let start = v.model.group.flatMap { chips[$0]?.frame.minX } ?? frame.minX
+          spans.append(start...frame.maxX)
+        }
+        lastGroup = v.model.group
+      }
+      let target = spans.firstIndex { ($0.lowerBound + $0.upperBound) / 2 > mid } ?? spans.count
+      guard dropped?.index != target else { return }
+      dropped = (target, id)
+      onMoveGroup(id, target)
+    case .ended:
+      draggingGroup = nil
+      dropped = nil
+      ([chip] + members).forEach { $0.layer?.zPosition = 0 }
       needsLayout = true
     }
   }

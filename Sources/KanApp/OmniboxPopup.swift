@@ -51,7 +51,7 @@ final class OmniboxPopup: NSObject {
     selected = 0
     list.arrangedSubviews.forEach { $0.removeFromSuperview() }
     for (i, row) in rows.enumerated() {
-      let view = OmniboxRowView(row, shortcut: shortcut(row))
+      let view = SuggestionRowView(row, shortcut: shortcut(row))
       view.onHover = { [weak self] in self?.select(i) }
       view.onClick = { [weak self] in self?.onChoose(row) }
       list.addArrangedSubview(view)
@@ -90,25 +90,28 @@ final class OmniboxPopup: NSObject {
   }
 
   private func highlight() {
-    for (i, view) in list.arrangedSubviews.enumerated() { (view as? OmniboxRowView)?.selected = i == selected }
+    for (i, view) in list.arrangedSubviews.enumerated() { (view as? SuggestionRowView)?.selected = i == selected }
   }
 }
 
 /// One suggestion: icon, title, a dim detail, and a shortcut for commands.
-private final class OmniboxRowView: FillView {
+/// Also the rows of Search Tabs.
+final class SuggestionRowView: FillView {
   var onHover: () -> Void = {}
   var onClick: () -> Void = {}
   var selected = false { didSet { fill = selected ? Theme.selection : nil } }
 
-  init(_ row: Suggestion, shortcut: String?) {
+  /// `image` replaces the kind's symbol (a tab's favicon).
+  init(_ row: Suggestion, shortcut: String?, image: NSImage? = nil) {
     super.init(frame: .zero)
     cornerRadius = 6
     let symbols: [Suggestion.Kind: String] = [
       .url: "globe", .search: "magnifyingglass", .history: "clock", .tab: "square.on.square", .command: "command",
     ]
-    let icon = NSImageView(image: NSImage(systemSymbolName: symbols[row.kind]!, accessibilityDescription: nil)!
+    let icon = NSImageView(image: image ?? NSImage(systemSymbolName: symbols[row.kind]!, accessibilityDescription: nil)!
       .withSymbolConfiguration(.init(pointSize: 12, weight: .regular))!)
-    icon.contentTintColor = .secondaryLabelColor
+    icon.imageScaling = .scaleProportionallyUpOrDown
+    if image == nil { icon.contentTintColor = .secondaryLabelColor }
     let text = NSMutableAttributedString(string: row.title, attributes: [
       .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor,
     ])
@@ -134,6 +137,7 @@ private final class OmniboxRowView: FillView {
       icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
       icon.centerYAnchor.constraint(equalTo: centerYAnchor),
       icon.widthAnchor.constraint(equalToConstant: 16),
+      icon.heightAnchor.constraint(equalToConstant: 16),
       label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10),
       label.centerYAnchor.constraint(equalTo: centerYAnchor),
       keys.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: 12),

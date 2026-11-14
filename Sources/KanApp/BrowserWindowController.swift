@@ -104,6 +104,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   private let address = AddressBar()
   private let zoomBubble = ZoomBubble()
   private let groupEditor = GroupEditorBubble()
+  private let tabSearch = TabSearchPanel()
   /// Chrome's vertical tabs (View > Show Tabs Vertically).
   private let sidebar = VerticalTabsView()
   /// The page column: toolbar, page and DevTools. Tabs sit above it
@@ -156,7 +157,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   private func buildLayout(in root: NSView) {
     strip.onSelect = { [weak self] id in self?.run("tab.show", ["tab": id]) }
     strip.onClose = { [weak self] id in self?.run("tab.close", ["tab": id]) }
-    strip.onMove = { [weak self] id, index in self?.move(id: id, to: index) }
+    strip.onMoveTab = { [weak self] id, index, group in
+      self?.run("tab.move", ["tab": id, "index": index].merging(group.map { ["group": $0] } ?? ["ungroup": true]) { $1 })
+    }
+    strip.onMoveGroup = { [weak self] id, index in self?.run("group.move", ["group": id, "index": index]) }
     strip.onNewTab = { [weak self] in self?.run("tab.open", [:]) }
     strip.tabMenu = { [weak self] id in self?.tabMenu(for: id) }
     strip.onToggleGroup = { [weak self] id in
@@ -165,6 +169,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     }
     strip.onEditGroup = { [weak self] id, chip in self?.editGroup(id, anchor: chip) }
     groupEditor.run = { [weak self] name, params in self?.run(name, params) }
+    tabSearch.search = { [weak self] query in
+      (self?.searchTabs(query) ?? []).map {
+        TabSearchPanel.Entry(id: $0.id, title: $0.displayTitle, url: $0.browser.url == "about:blank" ? "" : $0.browser.url,
+                             favicon: $0.browser.favicon)
+      }
+    }
+    tabSearch.onChoose = { [weak self] id in self?.run("tab.show", ["tab": id]) }
     sidebar.onSelect = strip.onSelect
     sidebar.onClose = strip.onClose
     sidebar.onNewTab = strip.onNewTab
@@ -173,6 +184,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     sidebar.onEditGroup = strip.onEditGroup
     sidebar.onCollapse = { [weak self] in self?.run("window.tabs-collapse", [:]) }
     sidebar.onResize = { [weak self] width in self?.resizeSidebar(to: width) }
+    sidebar.onMoveTab = strip.onMoveTab
+    sidebar.onMoveGroup = strip.onMoveGroup
 
     toolbar.fill = Theme.page
     let line = FillView()
@@ -436,15 +449,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
   func tab(id: Int) -> Tab? { tabs.first { $0.id == id } }
 
-  /// A drag in the strip. Groups stay whole (see normalizeGroups).
-  private func move(id: Int, to index: Int) {
-    guard let from = tabs.firstIndex(where: { $0.id == id }) else { return }
-    rearrange {
-      let tab = tabs.remove(at: from)
-      tabs.insert(tab, at: min(index, tabs.count))
-    }
-  }
-
   private func syncStrip() {
     let models = tabs.map(\.model), groupModels = groups.map(\.model)
     strip.setTabs(models, groups: groupModels, activeId: activeTab?.id)
@@ -560,6 +564,81 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
         guard let group = tab.group else { continue }
         tab.group = nil
         place([tab]) { rest in (rest.lastIndex { $0.group === group } ?? (rest.count - 1)) + 1 }
+      }
+    }
+  }
+
+  /// Where a moved tab belongs: the group the view decided (a drag knows
+  /// where the pointer is), no group, or Chrome's rule from its neighbors.
+  enum GroupChoice {
+    case auto
+    case none
+    case group(TabGroup)
+  }
+
+  /// Move a tab to `index` among the other tabs (a drag in either layout,
+  /// or tab.move). Between two tabs of a group it joins the group; next to
+  /// the group it came from it stays; anywhere else it is ungrouped.
+  func moveTab(_ tab: Tab, to index: Int, group choice: GroupChoice = .auto) {
+    rearrange {
+      place([tab]) { _ in index }
+      guard let i = tabs.firstIndex(where: { $0 === tab }) else { return }
+      let before = i > 0 ? tabs[i - 1].group : nil
+      let after = i + 1 < tabs.count ? tabs[i + 1].group : nil
+      switch choice {
+      case .group(let group): tab.group = group
+      case .none: tab.group = nil
+      case .auto:
+        if let before, before === after { tab.group = before }
+        else if let old = tab.group, old === before || old === after { tab.group = old }
+        else { tab.group = nil }
+      }
+      // Told to join a group it is not next to: go to the group's end.
+      if let group = tab.group, before !== group, after !== group {
+        tab.group = nil
+        place([tab]) { rest in (rest.lastIndex { $0.group === group } ?? rest.count - 1) + 1 }
+        tab.group = group
+      }
+    }
+  }
+
+  /// Open tabs whose title or address has every word of `query` (all tabs
+  /// for an empty query), in strip order: Search Tabs and tab.search.
+  func searchTabs(_ query: String) -> [Tab] {
+    tabs.filter { tab in
+      let url = tab.browser.url == "about:blank" ? "" : tab.browser.url  // a blank tab is "New Tab"
+      return Omnibox.tabMatches(query, title: tab.displayTitle, url: url)
+    }
+  }
+
+  /// Chrome's Search Tabs popover, at the end of the strip or the top of
+  /// the sidebar.
+  func showTabSearch() {
+    tabSearch.show(below: tabsVertical ? sidebar.searchAnchor : strip.searchAnchor)
+  }
+
+  /// Units of the strip, for moving groups: each ungrouped tab, each group.
+  private func units(of list: [Tab]) -> [[Tab]] {
+    var units: [[Tab]] = []
+    for tab in list {
+      if let group = tab.group, let last = units.last?.last, last.group === group {
+        units[units.count - 1].append(tab)
+      } else {
+        units.append([tab])
+      }
+    }
+    return units
+  }
+
+  /// Move a whole group before unit `index` (ungrouped tabs and groups,
+  /// counted without this group). A group never lands inside another.
+  func moveGroup(_ group: TabGroup, to index: Int) {
+    let members = tabs(in: group)
+    rearrange {
+      place(members) { rest in
+        let units = self.units(of: rest)
+        guard index < units.count, let first = units[max(index, 0)].first else { return rest.count }
+        return rest.firstIndex { $0 === first } ?? rest.count
       }
     }
   }

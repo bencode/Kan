@@ -202,6 +202,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
       command("page.forward", [:], "]"),
     ])
     var tabItems = [
+      command("tab.search", [:], "A"),
+      .separator(),
       command("tab.next", [:], "\t", .control),
       command("tab.previous", [:], "\u{19}", [.control, .shift]),  // Shift+Tab reports back-tab
       // Chrome's other tab shortcuts, which it also does not list.

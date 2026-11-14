@@ -170,6 +170,18 @@ final class Commands {
       window.select(index: index == 9 ? window.tabs.count - 1 : min(index, window.tabs.count) - 1)
       call.reply(.success(active().map(self.describe) ?? NSNull()))
     }
+    on("tab.move") { [unowned self] call in
+      let tab = try self.target(call)
+      let choice: BrowserWindowController.GroupChoice =
+        try call.int("group").map { .group(try self.group($0)) } ?? (call.flag("ungroup") ? .none : .auto)
+      window.moveTab(tab, to: call.int("index") ?? 0, group: choice)
+      call.reply(.success(self.describe(tab)))
+    }
+    on("tab.search") { [unowned self] call in
+      let matches = window.searchTabs(call.string("query") ?? "")
+      if case .human = call.caller { window.showTabSearch() }
+      call.reply(.success(matches.map(self.describe)))
+    }
     on("tab.discard") { [unowned self] call in
       guard call.int("tab") != nil else {
         return window.discardOne { tab in call.reply(.success(tab.map(self.describe) ?? NSNull())) }
@@ -314,6 +326,11 @@ final class Commands {
       let tabs = try self.tabs(call)
       window.removeFromGroup(tabs)
       call.reply(.success(tabs.map(self.describe)))
+    }
+    on("group.move") { [unowned self] call in
+      let group = try self.group(call)
+      window.moveGroup(group, to: call.int("index") ?? 0)
+      call.reply(.success(self.describe(group)))
     }
     on("group.rename") { [unowned self] call in
       let group = try self.group(call)

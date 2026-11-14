@@ -106,11 +106,18 @@ struct Omnibox {
     var seen = Set<String>()
     return tabs.filter { tab in
       tab.id != activeTab && History.isRecorded(tab.url) && seen.insert(tab.url).inserted
-        && (tab.title.lowercased().contains(needle) || Omnibox.display(tab.url).lowercased().contains(needle))
+        && Omnibox.tabMatches(needle, title: tab.title, url: tab.url)
     }.map { tab in
       Suggestion(kind: .tab, title: tab.title.isEmpty ? Omnibox.display(tab.url) : tab.title,
                  detail: "Switch to this tab · " + Omnibox.display(tab.url), command: "tab.show", args: ["tab": tab.id])
     }
+  }
+
+  /// Whether an open tab matches what was typed: every word appears in its
+  /// title or address, case-insensitively (shared with Search Tabs).
+  static func tabMatches(_ text: String, title: String, url: String) -> Bool {
+    let haystack = (title + " " + display(url)).lowercased()
+    return text.lowercased().split(separator: " ").allSatisfy { haystack.contains($0) }
   }
 
   /// Commands a person can run from the dropdown, by title. Strict: every

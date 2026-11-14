@@ -157,7 +157,13 @@ while i < args.count {
       fail("\(spec.group) \(spec.verb) has no --\(name)\n\n\(help(spec))")
     }
     if param.kind == .bool {
-      params[name] = true
+      // A bare flag is true; "--on false" sets it explicitly.
+      if i < args.count, ["true", "false"].contains(args[i]) {
+        params[name] = args[i] == "true"
+        i += 1
+      } else {
+        params[name] = true
+      }
     } else {
       guard i < args.count else { fail("--\(name) needs a value") }
       params[name] = value(args[i], for: param)

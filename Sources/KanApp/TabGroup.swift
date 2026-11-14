@@ -74,3 +74,27 @@ enum GroupColorDot {
     }
   }
 }
+
+/// Chrome's rule for the group of a tab being dragged, shared by the strip
+/// and the sidebar. Between two tabs of a group it is in that group. At a
+/// group's edge it is in the group while it still overlaps the edge tab:
+/// by a quarter of a tab to join, three quarters to stay (so a small nudge
+/// does not drop a tab out of its own group).
+enum GroupDropRule {
+  struct Neighbor {
+    /// Its group, or nil when ungrouped or its group is collapsed.
+    let group: Int?
+    /// How far the dragged tab's middle is past this neighbor's near edge,
+    /// in tab lengths (positive = still over it).
+    let overlap: CGFloat
+  }
+
+  static func group(before: Neighbor?, after: Neighbor?, origin: Int?) -> Int? {
+    if let b = before?.group, b == after?.group { return b }
+    for neighbor in [before, after].compactMap({ $0 }) {
+      guard let group = neighbor.group else { continue }
+      if neighbor.overlap > (group == origin ? -0.25 : 0.25) { return group }
+    }
+    return nil
+  }
+}

@@ -13,6 +13,10 @@ final class GroupChipView: FillView {
 
   var onClick: () -> Void = {}
   var onRightClick: () -> Void = {}
+  /// Dragging the chip moves the whole group (x in the strip's coordinates).
+  var onDrag: (TabItemView.DragPhase, CGFloat) -> Void = { _, _ in }
+  private var mouseDownX: CGFloat?
+  private var didDrag = false
   var model = GroupItemModel(id: 0, name: "", color: .gray, collapsed: false) { didSet { apply() } }
 
   private let label = NSTextField(labelWithString: "")
@@ -55,7 +59,32 @@ final class GroupChipView: FillView {
     toolTip = named ? model.name : "Unnamed group"
   }
 
-  override func mouseDown(with event: NSEvent) { onClick() }
+  // A click collapses or expands; moving more than 4 pt first is a drag.
+  override func mouseDown(with event: NSEvent) {
+    mouseDownX = superview?.convert(event.locationInWindow, from: nil).x
+    didDrag = false
+  }
+
+  override func mouseDragged(with event: NSEvent) {
+    guard let start = mouseDownX, let x = superview?.convert(event.locationInWindow, from: nil).x else { return }
+    if !didDrag {
+      guard abs(x - start) > 4 else { return }
+      didDrag = true
+      onDrag(.began, start)
+    }
+    onDrag(.moved, x)
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    if didDrag, let x = superview?.convert(event.locationInWindow, from: nil).x {
+      onDrag(.ended, x)
+    } else if mouseDownX != nil {
+      onClick()
+    }
+    mouseDownX = nil
+    didDrag = false
+  }
+
   override func rightMouseDown(with event: NSEvent) { onRightClick() }
 }
 

@@ -101,6 +101,13 @@ public enum CommandTable {
     CommandSpec("tab.previous", "Select Previous Tab", "show the tab to the left"),
     CommandSpec("tab.select", "Select Tab", "show the tab at a position (9 = last), as Cmd+1…9",
                 [.positional("index", "1-based position", kind: .int)], interactive: false),
+    CommandSpec("tab.move", "Move Tab", "move a tab to a position (0-based, among the other tabs); between two tabs "
+                  + "of a group it joins the group, as in Chrome, unless --group or --ungroup says otherwise",
+                [.positional("tab", "tab id", kind: .int), .positional("index", "new position", kind: .int),
+                 .option("group", "put it in this group", kind: .int), .option("ungroup", "keep it out of groups", kind: .bool)],
+                interactive: false),
+    CommandSpec("tab.search", "Search Tabs…", "find open tabs by title or address; the person gets Chrome's search popover",
+                [.positional("query", "words to match (default: all tabs)", required: false)]),
     CommandSpec("tab.discard", "Discard Tab",
                 "free a background tab's renderer; it reloads when shown or used. Without tab: what memory "
                   + "pressure does, the least recently used tab not playing media, in a call or holding form "
@@ -143,6 +150,9 @@ public enum CommandTable {
                 interactive: false),
     CommandSpec("group.remove", "Remove from Group", "take tabs out of their group",
                 [.positional("tabs", "tab ids (default: the visible tab)", kind: .ints, required: false)]),
+    CommandSpec("group.move", "Move Group", "move a whole group; index counts ungrouped tabs and groups, without this one",
+                [.positional("group", "group id", kind: .int), .positional("index", "new position", kind: .int)],
+                interactive: false),
     CommandSpec("group.rename", "Rename Group", "name a group",
                 [.positional("group", "group id", kind: .int), .positional("name", "new name (empty: none)", required: false)],
                 interactive: false),
