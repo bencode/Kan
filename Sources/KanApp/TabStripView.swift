@@ -8,6 +8,16 @@ struct TabItemModel {
   var favicon: NSImage?
   var loading: Bool
   var state: KanPageState = .OK
+  /// The tab's group and its color (the underline), if any.
+  var group: Int?
+  var groupColor: NSColor?
+}
+
+struct GroupItemModel {
+  let id: Int
+  var name: String
+  var color: NSColor
+  var collapsed: Bool
 }
 
 /// The row of tabs drawn in the window's title bar area.
@@ -26,8 +36,15 @@ final class TabStripView: FillView {
   var onClose: (Int) -> Void = { _ in }
   var onMove: (Int, Int) -> Void = { _, _ in }  // tab id, new index
   var onNewTab: () -> Void = {}
+  /// The context menu for a tab (right-click).
+  var tabMenu: (Int) -> NSMenu? = { _ in nil }
+  /// A group chip was clicked (collapse / expand) or right-clicked (edit).
+  var onToggleGroup: (Int) -> Void = { _ in }
+  var onEditGroup: (Int, NSView) -> Void = { _, _ in }
 
   private var views: [Int: TabItemView] = [:]
+  private var chips: [Int: GroupChipView] = [:]
+  private var groupModels: [Int: GroupItemModel] = [:]
   private var order: [Int] = []
   private var activeId: Int?
   private var dragging: (id: Int, grabOffset: CGFloat)?
@@ -57,15 +74,23 @@ final class TabStripView: FillView {
 
   // MARK: Model
 
-  func setTabs(_ models: [TabItemModel], activeId: Int?) {
+  func setTabs(_ models: [TabItemModel], groups: [GroupItemModel], activeId: Int?) {
     let ids = Set(models.map(\.id))
     for (id, view) in views where !ids.contains(id) {
       view.removeFromSuperview()
       views[id] = nil
     }
+    let groupIds = Set(groups.map(\.id))
+    for (id, chip) in chips where !groupIds.contains(id) {
+      chip.removeFromSuperview()
+      chips[id] = nil
+    }
+    groupModels = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0) })
+    for group in groups { (chips[group.id] ?? makeChip(id: group.id)).model = group }
     for model in models {
       let view = views[model.id] ?? makeView(id: model.id)
       view.model = model
+      view.isHidden = model.group.flatMap { groupModels[$0]?.collapsed } ?? false
     }
     order = models.map(\.id)
     self.activeId = activeId
@@ -78,9 +103,22 @@ final class TabStripView: FillView {
     views[model.id]?.model = model
   }
 
+  private func makeChip(id: Int) -> GroupChipView {
+    let chip = GroupChipView(frame: NSRect(x: newTabButton.frame.minX, y: 4, width: 0, height: TabStripView.tabHeight))
+    chip.onClick = { [weak self] in self?.onToggleGroup(id) }
+    chip.onRightClick = { [weak self, weak chip] in if let chip { self?.onEditGroup(id, chip) } }
+    addSubview(chip, positioned: .below, relativeTo: newTabButton)
+    chips[id] = chip
+    return chip
+  }
+
+  /// The chip view of a group, to anchor its editor.
+  func chip(for group: Int) -> NSView? { chips[group] }
+
   private func makeView(id: Int) -> TabItemView {
     let view = TabItemView(frame: .zero)
     view.onSelect = { [weak self] in self?.onSelect(id) }
+    view.contextMenu = { [weak self] in self?.tabMenu(id) }
     view.onClose = { [weak self] in self?.onClose(id) }
     view.onDrag = { [weak self] phase, x in self?.drag(id: id, phase: phase, x: x) }
     view.onHoverChange = { [weak self] in self?.updateSeparators() }
@@ -91,37 +129,79 @@ final class TabStripView: FillView {
     return view
   }
 
-  /// Separators sit between two tabs that are both inactive and not hovered.
+  /// Separators sit between two shown tabs that are both inactive and not
+  /// hovered, and not where a group begins.
   private func updateSeparators() {
-    for (i, id) in order.enumerated() {
-      guard let view = views[id] else { continue }
-      let next = i + 1 < order.count ? views[order[i + 1]] : nil
+    let shown = order.compactMap { views[$0] }.filter { !$0.isHidden }
+    for (i, view) in shown.enumerated() {
+      let next = i + 1 < shown.count ? shown[i + 1] : nil
       view.showSeparator = next != nil && !view.isActive && !view.isHovered
-        && !(next!.isActive || next!.isHovered)
+        && !(next!.isActive || next!.isHovered) && next!.model.group == view.model.group
     }
   }
 
   // MARK: Layout
 
-  private var tabWidth: CGFloat {
-    let available = bounds.width - leadingInset - 44
-    guard !order.isEmpty else { return TabStripView.maxTabWidth }
-    return max(TabStripView.minTabWidth, min(TabStripView.maxTabWidth, floor(available / CGFloat(order.count))))
+  /// What the strip shows, left to right: each group's chip before its
+  /// tabs (none while collapsed), ungrouped tabs in between.
+  private enum Item { case chip(Int), tab(Int) }
+
+  private var items: [Item] {
+    var out: [Item] = []
+    var lastGroup: Int?
+    for id in order {
+      guard let model = views[id]?.model else { continue }
+      if let group = model.group, group != lastGroup { out.append(.chip(group)) }
+      lastGroup = model.group
+      if !(model.group.flatMap { groupModels[$0]?.collapsed } ?? false) { out.append(.tab(id)) }
+    }
+    return out
+  }
+
+  private func chipWidth(_ id: Int) -> CGFloat {
+    guard let model = groupModels[id], !model.name.isEmpty else { return GroupChipView.dotWidth }
+    let text = (model.name as NSString).size(withAttributes: [.font: GroupChipView.font]).width
+    return min(ceil(text) + 2 * GroupChipView.padding, GroupChipView.maxWidth)
+  }
+
+  private func tabWidth(for items: [Item]) -> CGFloat {
+    var chipsWidth: CGFloat = 0
+    var count = 0
+    for item in items {
+      switch item {
+      case .chip(let id): chipsWidth += chipWidth(id) + GroupChipView.spacing
+      case .tab: count += 1
+      }
+    }
+    let available = bounds.width - leadingInset - 44 - chipsWidth
+    guard count > 0 else { return TabStripView.maxTabWidth }
+    return max(TabStripView.minTabWidth, min(TabStripView.maxTabWidth, floor(available / CGFloat(count))))
   }
 
   override func layout() {
     super.layout()
-    let width = tabWidth, y = bounds.height - TabStripView.tabHeight
+    let items = self.items
+    let width = tabWidth(for: items), y = bounds.height - TabStripView.tabHeight
+    var x = leadingInset
     NSAnimationContext.runAnimationGroup { context in
       context.duration = 0.18
       context.allowsImplicitAnimation = true
-      for (i, id) in order.enumerated() where id != dragging?.id {
-        let frame = NSRect(x: leadingInset + CGFloat(i) * width, y: y, width: width, height: TabStripView.tabHeight)
-        if views[id]?.frame != frame { views[id]?.animator().frame = frame }
+      for item in items {
+        switch item {
+        case .chip(let id):
+          let w = chipWidth(id)
+          // Shorter than a tab and centered on it, as Chrome draws chips.
+          let frame = NSRect(x: x + GroupChipView.spacing / 2, y: y + 4, width: w, height: TabStripView.tabHeight - 8)
+          if chips[id]?.frame != frame { chips[id]?.animator().frame = frame }
+          x += w + GroupChipView.spacing
+        case .tab(let id):
+          let frame = NSRect(x: x, y: y, width: width, height: TabStripView.tabHeight)
+          if id != dragging?.id, views[id]?.frame != frame { views[id]?.animator().frame = frame }
+          x += width
+        }
       }
     }
-    newTabButton.frame = NSRect(x: leadingInset + CGFloat(order.count) * width + 4,
-                                y: y + (TabStripView.tabHeight - 28) / 2 - 1, width: 28, height: 28)
+    newTabButton.frame = NSRect(x: x + 4, y: y + (TabStripView.tabHeight - 28) / 2 - 1, width: 28, height: 28)
   }
 
   // MARK: Drag to reorder
@@ -134,15 +214,21 @@ final class TabStripView: FillView {
       view.layer?.zPosition = 1
     case .moved:
       guard let grab = dragging?.grabOffset else { return }
-      let width = tabWidth
-      let minX = leadingInset, maxX = leadingInset + CGFloat(order.count - 1) * width
-      view.frame.origin.x = min(max(x - grab, minX), maxX)
-      let target = Int(((view.frame.midX - leadingInset) / width).rounded(.down))
-      let clamped = min(max(target, 0), order.count - 1)
-      if let from = order.firstIndex(of: id), from != clamped {
+      let maxX = newTabButton.frame.minX - 4 - view.frame.width
+      view.frame.origin.x = min(max(x - grab, leadingInset), maxX)
+      // The new index: before the first shown tab whose middle is right of
+      // the dragged tab's middle.
+      let others = order.filter { $0 != id }
+      let next = others.first { other in
+        guard let v = views[other], !v.isHidden else { return false }
+        return v.frame.midX > view.frame.midX
+      }
+      let target = next.flatMap { order.firstIndex(of: $0) }.map { $0 > (order.firstIndex(of: id) ?? 0) ? $0 - 1 : $0 }
+        ?? order.count - 1
+      if let from = order.firstIndex(of: id), from != target {
         order.remove(at: from)
-        order.insert(id, at: clamped)
-        onMove(id, clamped)
+        order.insert(id, at: target)
+        onMove(id, target)
         updateSeparators()
         needsLayout = true
       }
@@ -166,8 +252,11 @@ final class TabItemView: FillView {
   var onClose: () -> Void = {}
   var onDrag: (DragPhase, CGFloat) -> Void = { _, _ in }
   var onHoverChange: () -> Void = {}
+  var contextMenu: () -> NSMenu? = { nil }
 
   private let icon = NSImageView()
+  /// The group's color along the bottom edge, as in Chrome.
+  private let groupLine = FillView()
   private let spinner = NSProgressIndicator()
   private let title = NSTextField(labelWithString: "")
   private lazy var close = IconButton(symbol: "xmark", label: "Close Tab", pointSize: 9,
@@ -193,7 +282,8 @@ final class TabItemView: FillView {
     separator.fill = Theme.separator
     separator.isHidden = true
 
-    for view in [icon, spinner, title, close, separator] as [NSView] {
+    groupLine.isHidden = true
+    for view in [icon, spinner, title, close, separator, groupLine] as [NSView] {
       view.translatesAutoresizingMaskIntoConstraints = false
       addSubview(view)
     }
@@ -218,6 +308,10 @@ final class TabItemView: FillView {
       separator.centerYAnchor.constraint(equalTo: centerYAnchor),
       separator.widthAnchor.constraint(equalToConstant: 1),
       separator.heightAnchor.constraint(equalToConstant: 16),
+      groupLine.leadingAnchor.constraint(equalTo: leadingAnchor),
+      groupLine.trailingAnchor.constraint(equalTo: trailingAnchor),
+      groupLine.bottomAnchor.constraint(equalTo: bottomAnchor),
+      groupLine.heightAnchor.constraint(equalToConstant: 2),
     ])
     close.layer?.cornerRadius = 5
   }
@@ -255,7 +349,11 @@ final class TabItemView: FillView {
     title.isHidden = narrow
     close.isHidden = !(isActive || isHovered) || (narrow && !isActive)
     fill = isActive ? Theme.page : (isHovered ? Theme.hover : nil)
+    groupLine.fill = model.groupColor
+    groupLine.isHidden = model.groupColor == nil
   }
+
+  override func menu(for event: NSEvent) -> NSMenu? { contextMenu() }
 
   override func layout() {
     super.layout()

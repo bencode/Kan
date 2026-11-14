@@ -131,6 +131,8 @@ func value(_ text: String, for param: Param) -> Any {
     return object
   case .bool:
     return text == "true"
+  case .ints:
+    return text  // "3,5,7" or "t3 t5"; Kan checks and converts
   case .string, .choice:
     return text
   }
@@ -166,7 +168,7 @@ while i < args.count {
     guard !positionals.isEmpty else { fail("unexpected argument: \(arg)\n\n\(help(spec))") }
     let param = positionals.removeFirst()
     // The last string parameter takes the rest of the words: kan history rust async
-    let rest = param.kind == .string && positionals.isEmpty && !args[i...].contains { $0.hasPrefix("--") }
+    let rest = [.string, .ints].contains(param.kind) && positionals.isEmpty && !args[i...].contains { $0.hasPrefix("--") }
     let text = rest ? ([arg] + args[i...]).joined(separator: " ") : arg
     if rest { i = args.count }
     params[param.name] = value(text, for: param)

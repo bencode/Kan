@@ -123,10 +123,13 @@ final class Commands {
     on("tab.list") { [unowned self] call in call.reply(.success(window.tabs.map(self.describe))) }
     on("tab.open") { [unowned self] call in
       guard let text = call.string("url") else {
-        return call.reply(.success(self.describe(window.newTab())))  // blank, cursor in the address bar
+        // A blank tab, cursor in the address bar (in a group: New Tab in Group).
+        let group = try call.int("group").map { try self.group($0) }
+        return call.reply(.success(self.describe(window.newTab(in: group))))
       }
+      let group = try call.int("group").map { try self.group($0) }
       let tab = window.openTab(url: AddressInput.resolve(text), foreground: !call.flag("background"), after: active(),
-                               how: call.caller.how, actor: call.caller.actor)
+                               how: call.caller.how, actor: call.caller.actor, group: group)
       call.reply(.success(self.describe(tab)))
     }
     on("tab.show") { [unowned self] call in
@@ -286,6 +289,54 @@ final class Commands {
       call.reply(.success(["tab": tab.id]))
     }
 
+    // group
+    on("group.list") { [unowned self] call in call.reply(.success(window.groups.map(self.describe))) }
+    on("group.create", enabled: { _ in active() != nil }) { [unowned self] call in
+      let group = window.createGroup(try self.tabs(call), name: call.string("name") ?? "",
+                                     color: call.string("color").flatMap(GroupColor.init(rawValue:)))
+      call.reply(.success(self.describe(group)))
+    }
+    on("group.add") { [unowned self] call in
+      let group = try self.group(call)
+      window.addTabs(try self.tabs(call), to: group)
+      call.reply(.success(self.describe(group)))
+    }
+    on("group.remove", enabled: { _ in active()?.group != nil }) { [unowned self] call in
+      let tabs = try self.tabs(call)
+      window.removeFromGroup(tabs)
+      call.reply(.success(tabs.map(self.describe)))
+    }
+    on("group.rename") { [unowned self] call in
+      let group = try self.group(call)
+      window.renameGroup(group, call.string("name") ?? "")
+      call.reply(.success(self.describe(group)))
+    }
+    on("group.color") { [unowned self] call in
+      let group = try self.group(call)
+      window.setColor(group, GroupColor(rawValue: call.required("color")) ?? group.color)
+      call.reply(.success(self.describe(group)))
+    }
+    on("group.collapse") { [unowned self] call in
+      let group = try self.group(call)
+      window.setCollapsed(group, true)
+      call.reply(.success(self.describe(group)))
+    }
+    on("group.expand") { [unowned self] call in
+      let group = try self.group(call)
+      window.setCollapsed(group, false)
+      call.reply(.success(self.describe(group)))
+    }
+    on("group.ungroup") { [unowned self] call in
+      let group = try self.group(call)
+      window.ungroup(group)
+      call.reply(.success(["ungrouped": group.id]))
+    }
+    on("group.close") { [unowned self] call in
+      let group = try self.group(call)
+      window.closeGroup(group)
+      call.reply(.success(["closed": group.id]))
+    }
+
     // history
     on("history.search") { call in
       guard let history = window.history else { throw RPCError("history is unavailable") }
@@ -382,8 +433,30 @@ final class Commands {
     info["loaded"] = tab.browser.loaded
     info["devtools"] = tab.devtools != nil
     info["zoom"] = tab.browser.zoomPercent
+    if let group = tab.group { info["group"] = group.id }
     if let reason = tab.browser.crashReason { info["crashReason"] = reason }
     return info
+  }
+
+  private func describe(_ group: TabGroup) -> [String: Any] {
+    ["id": group.id, "name": group.name, "color": group.color.rawValue, "collapsed": group.collapsed,
+     "tabs": window.tabs.filter { $0.group === group }.map(\.id)]
+  }
+
+  private func group(_ id: Int) throws -> TabGroup {
+    guard let group = window.group(id: id) else { throw RPCError("no group \(id)") }
+    return group
+  }
+
+  private func group(_ call: Call) throws -> TabGroup { try group(call.int("group") ?? 0) }
+
+  /// The `tabs` parameter, or the tab the user sees.
+  private func tabs(_ call: Call) throws -> [Tab] {
+    guard let ids = call.params["tabs"] as? [Int], !ids.isEmpty else { return [try target(call)] }
+    return try ids.map { id in
+      guard let tab = window.tab(id: id) else { throw RPCError("no tab \(id)") }
+      return tab
+    }
   }
 
   /// The `tab` parameter, or the tab the user sees. Naming a tab counts as

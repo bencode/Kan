@@ -26,6 +26,9 @@ final class Tab {
   var visitTime = Date.distantPast
   /// For a tab opened from another tab: the opener's visit at that moment.
   var openerVisit: Int64?
+  /// The tab group it belongs to (BrowserWindowController keeps a group's
+  /// tabs next to each other).
+  var group: TabGroup?
   init(browser: KanBrowser) {
     id = Tab.nextId
     Tab.nextId += 1
@@ -40,7 +43,8 @@ final class Tab {
   var model: TabItemModel {
     TabItemModel(id: id, title: displayTitle, url: browser.url,
                  favicon: browser.favicon ?? (browser.loaded ? nil : FaviconCache.image(for: browser.url)),
-                 loading: browser.loading && browser.url != "about:blank", state: browser.pageState)
+                 loading: browser.loading && browser.url != "about:blank", state: browser.pageState,
+                 group: group?.id, groupColor: group?.color.color)
   }
 }
 
@@ -99,6 +103,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
                                              action: #selector(reloadClicked))
   private let address = AddressBar()
   private let zoomBubble = ZoomBubble()
+  private let groupEditor = GroupEditorBubble()
   /// kan.db history; nil if the database could not be opened.
   var history: History?
 
@@ -135,6 +140,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     strip.onClose = { [weak self] id in self?.run("tab.close", ["tab": id]) }
     strip.onMove = { [weak self] id, index in self?.move(id: id, to: index) }
     strip.onNewTab = { [weak self] in self?.run("tab.open", [:]) }
+    strip.tabMenu = { [weak self] id in self?.tabMenu(for: id) }
+    strip.onToggleGroup = { [weak self] id in
+      guard let group = self?.group(id: id) else { return }
+      self?.run(group.collapsed ? "group.expand" : "group.collapse", ["group": id])
+    }
+    strip.onEditGroup = { [weak self] id, chip in self?.editGroup(id, anchor: chip) }
+    groupEditor.run = { [weak self] name, params in self?.run(name, params) }
 
     toolbar.fill = Theme.page
     let line = FillView()
@@ -254,18 +266,25 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   @discardableResult
   func openTab(url: String, foreground: Bool, after anchor: Tab? = nil,
                title: String? = nil, deferred: Bool = false,
-               how: History.How? = nil, actor: String = "human") -> Tab {
+               how: History.How? = nil, actor: String = "human", group: TabGroup? = nil) -> Tab {
     let browser = KanBrowser(parent: content, url: url, title: title, deferred: deferred)
     browser.delegate = self  // creation is asynchronous: set before anything commits
     browser.setHidden(true)
     let tab = Tab(browser: browser)
     tab.intent = how.map { ($0, actor) }
-    let insertAt = anchor.flatMap { a in tabs.firstIndex { $0 === a } }.map { $0 + 1 } ?? tabs.count
-    tabs.insert(tab, at: insertAt)
-    if activeIndex >= insertAt { activeIndex += 1 }
+    tab.group = group
+    // In a group: after its last tab. Otherwise next to the anchor; a tab
+    // that lands inside a group's run moves after the group.
+    let anchorIndex = anchor.flatMap { a in a.group === group ? tabs.firstIndex { $0 === a } : nil }
+      ?? group.flatMap { g in tabs.lastIndex { $0.group === g } }
+      ?? anchor.flatMap { a in tabs.firstIndex { $0 === a } }
+    let active = activeTab
+    tabs.insert(tab, at: anchorIndex.map { $0 + 1 } ?? tabs.count)
+    normalizeGroups()
+    activeIndex = active.flatMap { a in tabs.firstIndex { $0 === a } } ?? activeIndex
     // A deferred tab is never auto-selected: selecting would load it.
     if foreground || (activeTab == nil && !deferred) {
-      select(index: insertAt)
+      select(index: tabs.firstIndex { $0 === tab }!)
     } else {
       syncStrip()
     }
@@ -274,6 +293,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
   func select(index: Int) {
     guard tabs.indices.contains(index) else { return }
+    tabs[index].group?.collapsed = false  // showing a tab opens its group
     activeTab?.lastActive = Date()
     activeIndex = index
     tabs[index].lastActive = Date()
@@ -317,17 +337,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
   func tab(id: Int) -> Tab? { tabs.first { $0.id == id } }
 
+  /// A drag in the strip. Groups stay whole (see normalizeGroups).
   private func move(id: Int, to index: Int) {
     guard let from = tabs.firstIndex(where: { $0.id == id }) else { return }
-    let active = activeTab
-    let tab = tabs.remove(at: from)
-    tabs.insert(tab, at: index)
-    activeIndex = active.flatMap { a in tabs.firstIndex { $0 === a } } ?? activeIndex
-    saveSession()
+    rearrange {
+      let tab = tabs.remove(at: from)
+      tabs.insert(tab, at: min(index, tabs.count))
+    }
   }
 
   private func syncStrip() {
-    strip.setTabs(tabs.map(\.model), activeId: activeTab?.id)
+    strip.setTabs(tabs.map(\.model), groups: groups.map(\.model), activeId: activeTab?.id)
     saveSession()
   }
 
@@ -352,8 +372,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   var session: SessionStore.Session {
     let kept = tabs.filter { !$0.browser.url.isEmpty }
     let active = activeTab.flatMap { a in kept.firstIndex { $0 === a } } ?? 0
-    return SessionStore.Session(urls: kept.map(\.browser.url), titles: kept.map(\.browser.title),
-                                active: active)
+    let groups = self.groups
+    return SessionStore.Session(
+      urls: kept.map(\.browser.url), titles: kept.map(\.browser.title), active: active,
+      tabGroups: kept.map { tab in tab.group.flatMap { g in groups.firstIndex { $0 === g } } },
+      groups: groups.map { SessionStore.Group(name: $0.name, color: $0.color.rawValue, collapsed: $0.collapsed) })
   }
 
   private func saveSession() { SessionStore.save(session) }
@@ -362,11 +385,181 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   /// shown, so a large session opens instantly and uses little memory.
   func restore(_ session: SessionStore.Session) {
     let active = min(max(session.active, 0), session.urls.count - 1)
+    let groups = session.groups.map { saved -> TabGroup in
+      let group = TabGroup(name: saved.name, color: GroupColor(rawValue: saved.color) ?? .grey)
+      group.collapsed = saved.collapsed
+      return group
+    }
     for (i, url) in session.urls.enumerated() {
       let title = i < session.titles.count ? session.titles[i] : nil
-      openTab(url: url, foreground: false, title: title, deferred: i != active, how: .restore)
+      let group = i < session.tabGroups.count ? session.tabGroups[i].flatMap { groups.indices.contains($0) ? groups[$0] : nil } : nil
+      openTab(url: url, foreground: false, title: title, deferred: i != active, how: .restore, group: group)
     }
     select(index: tabs.count - session.urls.count + active)
+  }
+
+  // MARK: Groups (as in Chrome)
+
+  /// Groups in strip order. A group lives as long as one of its tabs.
+  var groups: [TabGroup] {
+    var seen = Set<Int>()
+    return tabs.compactMap(\.group).filter { seen.insert($0.id).inserted }
+  }
+
+  func group(id: Int) -> TabGroup? { groups.first { $0.id == id } }
+
+  private func tabs(in group: TabGroup) -> [Tab] { tabs.filter { $0.group === group } }
+
+  /// Reorder `tabs` and keep groups whole, the visible tab visible.
+  private func rearrange(_ change: () -> Void) {
+    let active = activeTab
+    change()
+    normalizeGroups()
+    activeIndex = active.flatMap { a in tabs.firstIndex { $0 === a } } ?? activeIndex
+    syncStrip()
+  }
+
+  /// Put `moving` (in their current order) right before `index` of the
+  /// array without them.
+  private func place(_ moving: [Tab], at index: (_ rest: [Tab]) -> Int) {
+    let rest = tabs.filter { tab in !moving.contains { $0 === tab } }
+    let at = min(max(index(rest), 0), rest.count)
+    tabs = Array(rest[..<at]) + moving + Array(rest[at...])
+  }
+
+  /// A new group of `members` where the first of them is, as Chrome's
+  /// Add Tab to New Group. Its color is the next one not in use.
+  @discardableResult
+  func createGroup(_ members: [Tab], name: String = "", color: GroupColor? = nil) -> TabGroup {
+    let group = TabGroup(name: name, color: color ?? GroupColor.next(avoiding: groups.map(\.color)))
+    let ordered = tabs.filter { tab in members.contains { $0 === tab } }
+    rearrange {
+      let first = ordered.first.flatMap { f in tabs.firstIndex { $0 === f } } ?? tabs.count
+      let before = tabs[..<first].filter { tab in !ordered.contains { $0 === tab } }.count
+      ordered.forEach { $0.group = group }
+      place(ordered) { _ in before }
+    }
+    return group
+  }
+
+  /// Move tabs into a group, after its last tab.
+  func addTabs(_ members: [Tab], to group: TabGroup) {
+    let ordered = tabs.filter { tab in members.contains { $0 === tab } && tab.group !== group }
+    rearrange {
+      ordered.forEach { $0.group = nil }
+      place(ordered) { rest in (rest.lastIndex { $0.group === group } ?? rest.count - 1) + 1 }
+      ordered.forEach { $0.group = group }
+    }
+  }
+
+  /// Take tabs out of their groups; each lands just after its old group.
+  func removeFromGroup(_ members: [Tab]) {
+    rearrange {
+      for tab in members {
+        guard let group = tab.group else { continue }
+        tab.group = nil
+        place([tab]) { rest in (rest.lastIndex { $0.group === group } ?? (rest.count - 1)) + 1 }
+      }
+    }
+  }
+
+  func renameGroup(_ group: TabGroup, _ name: String) {
+    group.name = name
+    syncStrip()
+  }
+
+  func setColor(_ group: TabGroup, _ color: GroupColor) {
+    group.color = color
+    syncStrip()
+  }
+
+  /// Collapse or expand. Collapsing the group of the visible tab shows the
+  /// nearest tab outside it, or a new tab if there is none, as in Chrome.
+  func setCollapsed(_ group: TabGroup, _ collapsed: Bool) {
+    group.collapsed = collapsed
+    if collapsed, let active = activeTab, active.group === group {
+      let index = activeIndex
+      let outside = tabs.indices.filter { tabs[$0].group?.collapsed != true }
+      if let next = outside.first(where: { $0 > index }) ?? outside.last(where: { $0 < index }) {
+        select(index: next)
+      } else {
+        openTab(url: "about:blank", foreground: true)
+      }
+    }
+    syncStrip()
+  }
+
+  /// Dissolve a group; its tabs stay where they are.
+  func ungroup(_ group: TabGroup) {
+    tabs(in: group).forEach { $0.group = nil }
+    syncStrip()
+  }
+
+  func closeGroup(_ group: TabGroup) {
+    tabs(in: group).forEach(close(tab:))
+  }
+
+  /// Chrome's editor for a group, under its chip. A new group from the tab
+  /// menu opens it too, so the person can name the group right away.
+  func editGroup(_ id: Int, anchor: NSView? = nil) {
+    guard let group = group(id: id), let chip = anchor ?? strip.chip(for: id) else { return }
+    groupEditor.show(group: group.model, colorName: group.color.rawValue, below: chip)
+  }
+
+  /// The tab's right-click menu, as Chrome's group items: each runs a command.
+  private func tabMenu(for id: Int) -> NSMenu? {
+    guard let tab = tab(id: id) else { return nil }
+    let menu = NSMenu()
+    let item = ClosureMenuItem.init(title:_:)
+    menu.addItem(item("Add Tab to New Group") { [weak self] in
+      self?.run("group.create", ["tabs": [id]])
+      if let group = self?.tab(id: id)?.group { DispatchQueue.main.async { self?.editGroup(group.id) } }
+    })
+    let others = groups.filter { $0 !== tab.group }
+    if !others.isEmpty {
+      let submenu = NSMenu()
+      for group in others {
+        let entry = item(group.name.isEmpty ? "Unnamed group" : group.name) { [weak self] in
+          self?.run("group.add", ["group": group.id, "tabs": [id]])
+        }
+        entry.image = GroupColorDot.image(group.color.color)
+        submenu.addItem(entry)
+      }
+      let parent = NSMenuItem(title: "Add Tab to Group", action: nil, keyEquivalent: "")
+      parent.submenu = submenu
+      menu.addItem(parent)
+    }
+    if tab.group != nil {
+      menu.addItem(item("Remove from Group") { [weak self] in self?.run("group.remove", ["tabs": [id]]) })
+    }
+    menu.addItem(.separator())
+    menu.addItem(item("Close Tab") { [weak self] in self?.run("tab.close", ["tab": id]) })
+    return menu
+  }
+
+  /// Keep every group's tabs next to each other: a tab sitting inside
+  /// another group's run moves after it, and the parts of a group that got
+  /// separated (by a drag) leave it, except the largest.
+  private func normalizeGroups() {
+    var changed = true
+    while changed {
+      changed = false
+      for i in tabs.indices.dropFirst().dropLast() {
+        guard let group = tabs[i - 1].group, tabs[i + 1].group === group, tabs[i].group !== group else { continue }
+        let intruder = tabs[i]
+        place([intruder]) { rest in (rest.lastIndex { $0.group === group } ?? i) + 1 }
+        changed = true
+        break
+      }
+    }
+    for group in groups {
+      var runs: [[Tab]] = []
+      for (i, tab) in tabs.enumerated() where tab.group === group {
+        if i > 0, tabs[i - 1].group === group { runs[runs.count - 1].append(tab) } else { runs.append([tab]) }
+      }
+      guard runs.count > 1, let keep = runs.max(by: { $0.count < $1.count }) else { continue }
+      for run in runs where run.first !== keep.first { run.forEach { $0.group = nil } }
+    }
   }
 
   // MARK: Memory
@@ -538,7 +731,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
   func browser(_ browser: KanBrowser, wantsNewTabWithURL url: String, foreground: Bool) {
     let opener = tabs.first { $0.browser === browser }
-    let tab = openTab(url: url, foreground: foreground, after: opener, how: .link)
+    // As in Chrome, a link opened from a tab in a group joins the group.
+    let tab = openTab(url: url, foreground: foreground, after: opener, how: .link, group: opener?.group)
     tab.openerVisit = opener?.visit
   }
 
@@ -551,10 +745,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   /// The toolbar button is Stop while loading, else Reload.
   @objc private func reloadClicked() { run(activeTab?.browser.loading == true ? "page.stop" : "page.reload", [:]) }
 
-  /// A blank tab with the cursor in the address bar (File > New Tab).
+  /// A blank tab with the cursor in the address bar (File > New Tab, or New
+  /// Tab in Group).
   @discardableResult
-  func newTab() -> Tab {
-    openTab(url: "about:blank", foreground: true, after: activeTab)
+  func newTab(in group: TabGroup? = nil) -> Tab {
+    openTab(url: "about:blank", foreground: true, after: activeTab, group: group)
   }
 
   var canReopenClosedTab: Bool { !closedURLs.isEmpty }
@@ -572,10 +767,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     if let index = tabs.firstIndex(where: { $0 === tab }), index != activeIndex { select(index: index) }
   }
 
-  /// Next (1) or previous (-1) tab, wrapping around.
+  /// Next (1) or previous (-1) tab, wrapping around and skipping tabs in
+  /// collapsed groups, as Chrome does.
   func selectTab(offset: Int) {
     guard !tabs.isEmpty else { return }
-    select(index: ((activeIndex + offset) % tabs.count + tabs.count) % tabs.count)
+    var index = activeIndex
+    for _ in tabs.indices {
+      index = ((index + offset) % tabs.count + tabs.count) % tabs.count
+      if tabs[index].group?.collapsed != true { return select(index: index) }
+    }
   }
 
   /// Zoom a tab's page. Chromium keeps zoom per site, so other tabs on the

@@ -64,6 +64,8 @@ kan page reload --hard --tab 3   # also recovers a crashed tab
 kan page zoom in                 # in | out | reset, per site as in Chrome
 kan tab discard 3                # free a background tab's memory; it reloads when shown or used
 kan devtools open bottom         # right | bottom | left | window
+kan group create 3,5 --name Research --color blue   # tab groups, as in Chrome
+kan group list                   # also add, remove, rename, color, collapse, expand, ungroup, close
 kan history search rust --by agent   # visits opened by agents (--limit N)
 kan history import               # import Chrome's history (again: adds only new visits)
 kan cdp call Network.getCookies  # any Chrome DevTools Protocol method
@@ -75,6 +77,8 @@ Page calls never hang: they fail when the tab's renderer process dies and time o
 History lives in `kan.db` (SQLite) in the data directory: one row per page and one per visit, with how the visit happened (typed, link, search, back/forward, from another app, agent) and who opened it (`human` or `agent:<name>`, from `$KAN_AGENT`). Kan stores addresses, not page content. Reloads, redirect hops and restored tabs are not visits.
 
 The protocol is one JSON object per line: `{"id":1,"method":"tab.list","params":{}}`, validated against the command table. Calls over the socket are recorded as an agent (`$KAN_AGENT` names it); menus and shortcuts as the person.
+
+Tabs can be grouped as in Chrome: right-click a tab to add it to a new or existing group; click a group's name to collapse or expand it, right-click it to rename, recolor, ungroup or close the group. Links opened from a grouped tab join its group, and groups come back after a restart. Agents sort tabs into groups with the same `group` commands.
 
 The address bar works like Chrome's omnibox: typing completes addresses you typed or visit often inline (`gi` → `github.com`, `localhost:3` → `localhost:3302`) and opens a dropdown of the address, a search, open tabs, matching commands and history, ranked by how often and how recently pages were used. Up/Down move, Return opens, Escape closes, Shift+Delete forgets a history entry. Start with `>` to run a command by name. Agents get the same suggestions with `kan omnibox suggest <text>`. Nothing typed leaves the machine.
 

@@ -37,6 +37,8 @@ public struct Param: Sendable {
   public enum Kind: Equatable, Sendable {
     case string, int, bool, json
     case choice([String])
+    /// Tab ids: a JSON array, or "3,5,7" / "t3,t5" on the command line.
+    case ints
   }
 
   public let name: String
@@ -58,6 +60,11 @@ public struct Param: Sendable {
   static let tab = Param.option("tab", "tab id (default: the tab the user sees)", kind: .int)
 }
 
+/// Chrome's tab group colors, in order (KanApp maps them to colors).
+public enum GroupColors {
+  public static let all = ["grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange"]
+}
+
 public enum CommandTable {
   /// Groups in help order, with a line each.
   public static let groups: [(name: String, summary: String)] = [
@@ -65,6 +72,7 @@ public enum CommandTable {
     ("tab", "tabs: list, open, show, close, discard"),
     ("page", "the page in a tab: navigate, read, run script, capture"),
     ("devtools", "Chrome DevTools for a tab"),
+    ("group", "tab groups, as in Chrome: name, color, collapse"),
     ("history", "visited pages, recorded in kan.db"),
     ("omnibox", "the address bar's suggestions"),
     ("window", "the browser window"),
@@ -82,7 +90,8 @@ public enum CommandTable {
     CommandSpec("tab.list", "List Tabs", "all tabs: id, url, title, state, active", interactive: false),
     CommandSpec("tab.open", "New Tab", "open a tab next to the visible one; without url, a blank tab for typing",
                 [.positional("url", "address, file path or search words", required: false),
-                 .option("background", "do not show it", kind: .bool)], alias: "open"),
+                 .option("background", "do not show it", kind: .bool),
+                 .option("group", "open it in this group", kind: .int)], alias: "open"),
     CommandSpec("tab.show", "Show Tab", "show a tab to the user",
                 [.positional("tab", "tab id", kind: .int)], alias: "show", interactive: false),
     CommandSpec("tab.close", "Close Tab", "close a tab",
@@ -123,6 +132,31 @@ public enum CommandTable {
     CommandSpec("devtools.toggle", "Developer Tools", "open or close the tab's DevTools", [.tab]),
     CommandSpec("devtools.inspect", "Inspect Elements", "DevTools on Elements with the element picker toggled", [.tab]),
     CommandSpec("devtools.console", "JavaScript Console", "DevTools on the Console panel", [.tab]),
+
+    CommandSpec("group.list", "List Groups", "all groups: id, name, color, collapsed, tabs", interactive: false),
+    CommandSpec("group.create", "Add Tab to New Group", "put tabs in a new group, gathered where the first one is",
+                [.positional("tabs", "tab ids (default: the visible tab)", kind: .ints, required: false),
+                 .option("name", "group name"), .option("color", "group color", kind: .choice(GroupColors.all))]),
+    CommandSpec("group.add", "Add Tab to Group", "move tabs into a group, after its last tab",
+                [.positional("group", "group id", kind: .int),
+                 .positional("tabs", "tab ids (default: the visible tab)", kind: .ints, required: false)],
+                interactive: false),
+    CommandSpec("group.remove", "Remove from Group", "take tabs out of their group",
+                [.positional("tabs", "tab ids (default: the visible tab)", kind: .ints, required: false)]),
+    CommandSpec("group.rename", "Rename Group", "name a group",
+                [.positional("group", "group id", kind: .int), .positional("name", "new name (empty: none)", required: false)],
+                interactive: false),
+    CommandSpec("group.color", "Group Color", "color a group",
+                [.positional("group", "group id", kind: .int),
+                 .positional("color", "a Chrome group color", kind: .choice(GroupColors.all))], interactive: false),
+    CommandSpec("group.collapse", "Collapse Group", "fold a group into its name; the visible tab moves out of it",
+                [.positional("group", "group id", kind: .int)], interactive: false),
+    CommandSpec("group.expand", "Expand Group", "show a collapsed group's tabs again",
+                [.positional("group", "group id", kind: .int)], interactive: false),
+    CommandSpec("group.ungroup", "Ungroup", "dissolve a group; its tabs stay open",
+                [.positional("group", "group id", kind: .int)], interactive: false),
+    CommandSpec("group.close", "Close Group", "close a group and all its tabs",
+                [.positional("group", "group id", kind: .int)], interactive: false),
 
     CommandSpec("history.search", "Search History", "visits, newest first",
                 [.positional("query", "words in the title or address (any language)", required: false),
@@ -184,6 +218,17 @@ public enum CommandTable {
         else { return .failure(ValidationError("\(key) must be true or false")) }
       case .json:
         out[key] = value
+      case .ints:
+        let items: [Any] = (value as? [Any]) ?? (value as? String).map { s in
+          s.split(whereSeparator: { $0 == "," || $0 == " " }).map(String.init)
+        } ?? [value]
+        var ids: [Int] = []
+        for item in items {
+          if let n = item as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() { ids.append(n.intValue) }
+          else if let s = item as? String, let n = Int(s.hasPrefix("t") ? String(s.dropFirst()) : s) { ids.append(n) }
+          else { return .failure(ValidationError("\(key) must be tab ids, e.g. 3,5,7")) }
+        }
+        out[key] = ids
       case .choice(let choices):
         guard let s = value as? String, choices.contains(s) else {
           return .failure(ValidationError("\(key) must be one of: \(choices.joined(separator: ", "))"))
@@ -214,6 +259,7 @@ public enum CommandTable {
         case .bool: d["type"] = "bool"
         case .json: d["type"] = "json"
         case .choice(let c): d["type"] = "choice"; d["choices"] = c
+        case .ints: d["type"] = "ints"
         }
         return d
       }

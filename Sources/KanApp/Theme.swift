@@ -10,6 +10,9 @@ enum Theme {
   static let hover = NSColor(name: nil) { appearance in
     isDark(appearance) ? NSColor(white: 1, alpha: 0.07) : NSColor(white: 0, alpha: 0.045)
   }
+  /// Text on a group chip: white on Chrome's strong light-mode colors, dark
+  /// on its pastel dark-mode ones.
+  static let groupText = color(light: 0xFFFFFF, dark: 0x202124)
   /// The selected row of a list, e.g. the address bar's dropdown.
   static let selection = NSColor(name: nil) { appearance in
     isDark(appearance) ? NSColor(white: 1, alpha: 0.11) : NSColor(white: 0, alpha: 0.07)
@@ -22,7 +25,7 @@ enum Theme {
     appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
   }
 
-  private static func color(light: UInt32, dark: UInt32) -> NSColor {
+  static func color(light: UInt32, dark: UInt32) -> NSColor {
     NSColor(name: nil) { appearance in
       let hex = isDark(appearance) ? dark : light
       return NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
