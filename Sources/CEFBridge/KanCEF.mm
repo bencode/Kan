@@ -14,6 +14,7 @@
 #include "include/wrapper/cef_library_loader.h"
 #include "include/wrapper/cef_message_router.h"
 #include "include/wrapper/cef_stream_resource_handler.h"
+#include "KanPluginScheme.h"
 
 @interface KanApplication () <CefAppProtocol> {
   BOOL handlingSendEvent_;
@@ -53,6 +54,7 @@
 - (void)devToolsEvent:(NSString *)method json:(NSString *)json;
 - (void)faviconURLsChanged:(NSArray<NSString *> *)urls;
 - (void)renderProcessTerminated:(NSString *)reason;
+- (void)failInPageCalls;
 - (void)becameUnresponsive:(CefRefPtr<CefUnresponsiveProcessCallback>)callback;
 - (void)becameResponsive;
 - (void)faviconDownloaded:(nullable NSImage *)image fromURL:(NSString *)url;
@@ -75,9 +77,9 @@ NSString *ErrorJSON(NSString *message) {
 
 // MARK: Plugins (kan://<plugin>/…)
 
-KanPluginResolver g_pluginResolver = nil;
+using kan::IsPluginURL;
 
-bool IsPluginURL(const std::string &url) { return url.rfind("kan://", 0) == 0; }
+KanPluginResolver g_pluginResolver = nil;
 
 /// "kan://<plugin>" for a plugin URL, "" otherwise.
 std::string PluginOrigin(const std::string &url) {
@@ -90,15 +92,6 @@ std::string PluginOrigin(const std::string &url) {
 NSString *PluginId(const std::string &url) {
   std::string origin = PluginOrigin(url);
   return origin.empty() ? @"" : [NSString stringWithUTF8String:origin.substr(6).c_str()] ?: @"";
-}
-
-/// kanQuery is the message router's function, defined on plugin pages only
-/// (KanHelper); keep in step with KanHelper/main.cc.
-CefMessageRouterConfig RouterConfig() {
-  CefMessageRouterConfig config;
-  config.js_query_function = "kanQuery";
-  config.js_cancel_function = "kanQueryCancel";
-  return config;
 }
 
 /// Whether a page may open a plugin page. As Chrome keeps web pages away
@@ -214,11 +207,8 @@ class KanApp : public CefApp, public CefBrowserProcessHandler {
     // on every rebuild. Revisit once Kan is properly signed.
     command_line->AppendSwitch("use-mock-keychain");
   }
-  // Kan plugins: kan://<plugin>/…, each plugin its own secure origin. Keep in
-  // step with KanHelper/main.cc (every process must register the same).
   void OnRegisterCustomSchemes(CefRawPtr<CefSchemeRegistrar> registrar) override {
-    registrar->AddCustomScheme("kan", CEF_SCHEME_OPTION_STANDARD | CEF_SCHEME_OPTION_SECURE |
-                                          CEF_SCHEME_OPTION_CORS_ENABLED | CEF_SCHEME_OPTION_FETCH_ENABLED);
+    kan::RegisterPluginScheme(registrar);
   }
   void OnScheduleMessagePumpWork(int64_t delay_ms) override {
     if (delay_ms <= 0) {
@@ -238,7 +228,7 @@ class KanClient : public CefClient,
                   public CefRequestHandler {
  public:
   explicit KanClient(KanBrowser *owner)
-      : owner_(owner), router_(CefMessageRouterBrowserSide::Create(RouterConfig())), calls_(owner) {
+      : owner_(owner), router_(CefMessageRouterBrowserSide::Create(kan::PluginRouterConfig())), calls_(owner) {
     router_->AddHandler(&calls_, false);
   }
   ~KanClient() override { router_->RemoveHandler(&calls_); }
@@ -314,11 +304,7 @@ class KanClient : public CefClient,
                      CefRefPtr<CefDictionaryValue> &extra_info,
                      bool *no_javascript_access) override {
     // Every popup becomes a Kan tab; CEF never opens its own window.
-    if (IsPluginURL(target_url) && !IsPluginURL(frame->GetURL())) return true;  // see MayOpenPlugin
-    KanBrowser *owner = owner_;
-    [owner.delegate browser:owner
-         wantsNewTabWithURL:ToNS(target_url)
-                 foreground:disposition != CEF_WOD_NEW_BACKGROUND_TAB];
+    OpenInNewTab(frame, target_url, disposition);
     return true;
   }
   // A plain link clicked with ⌘, ⌘⇧, ⇧ or the middle button: CEF asks here
@@ -331,12 +317,17 @@ class KanClient : public CefClient,
         disposition != CEF_WOD_NEW_WINDOW) {
       return false;
     }
-    if (IsPluginURL(target_url) && !IsPluginURL(frame->GetURL())) return true;  // see MayOpenPlugin
+    OpenInNewTab(frame, target_url, disposition);
+    return true;
+  }
+  /// A link or script asked for a new tab: hand it to Kan, unless it is a
+  /// web page reaching for a plugin page (see MayOpenPlugin).
+  void OpenInNewTab(CefRefPtr<CefFrame> frame, const CefString &url, WindowOpenDisposition disposition) {
+    if (IsPluginURL(url) && !IsPluginURL(frame->GetURL())) return;
     KanBrowser *owner = owner_;
     [owner.delegate browser:owner
-         wantsNewTabWithURL:ToNS(target_url)
+         wantsNewTabWithURL:ToNS(url)
                  foreground:disposition != CEF_WOD_NEW_BACKGROUND_TAB];
-    return true;
   }
   void OnAddressChange(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                        const CefString &url) override {
@@ -355,6 +346,10 @@ class KanClient : public CefClient,
   }
   void OnTitleChange(CefRefPtr<CefBrowser> browser, const CefString &title) override {
     [owner_ updateTitle:ToNS(title)];
+  }
+  void OnLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
+                   TransitionType transition_type) override {
+    if (frame->IsMain()) [owner_ failInPageCalls];
   }
   void OnLoadingStateChange(CefRefPtr<CefBrowser> browser, bool isLoading, bool canGoBack,
                             bool canGoForward) override {
@@ -715,7 +710,6 @@ class KanFaviconCallback : public CefDownloadImageCallback {
 
 - (void)updateLoading:(BOOL)loading back:(BOOL)back forward:(BOOL)forward {
   if (loading && _pageState == KanPageStateCrashed) [self setPageState:KanPageStateOK reason:nil];
-  if (loading && !_loading) [self failInPageCalls];
   _loading = loading;
   _canGoBack = back;
   _canGoForward = forward;
@@ -867,8 +861,9 @@ static cef_zoom_command_t ToCefZoom(KanZoom command) {
   }
 }
 
-/// A load started (navigation or reload, e.g. a watched file changed): calls
-/// still running in the old page would never answer, so fail them now.
+/// The main frame started loading a new document (navigation or reload):
+/// calls still running in the old page would never answer, so fail them now.
+/// Loads inside the page (iframes, images) leave them alone.
 - (void)failInPageCalls {
   for (NSNumber *messageId in [inPage_ copy]) {
     KanDevToolsCompletion completion = pending_[messageId];

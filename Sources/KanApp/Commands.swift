@@ -395,15 +395,15 @@ final class Commands {
     }
 
     // history
-    on("history.search") { call in
-      guard let history = window.history else { throw RPCError("history is unavailable") }
+    on("history.search") { [unowned self] call in
+      let history = try self.history()
       call.reply(.success(try history.search(
         query: call.string("query"), actor: call.string("by"), how: call.string("how"),
         since: call.int("since").map(Int64.init), until: call.int("until").map(Int64.init),
         limit: call.int("limit") ?? 50)))
     }
     on("history.graph") { [unowned self] call in
-      guard let history = window.history else { throw RPCError("history is unavailable") }
+      let history = try self.history()
       var center = call.string("url")
       if call.int("tab") != nil {
         guard center == nil else { throw RPCError("give --url or --tab, not both") }
@@ -421,19 +421,19 @@ final class Commands {
       }
       call.reply(.success(graph))
     }
-    on("history.delete") { call in
-      guard let history = window.history else { throw RPCError("history is unavailable") }
+    on("history.delete") { [unowned self] call in
+      let history = try self.history()
       call.reply(.success(["deleted": try history.delete(url: call.required("url"))]))
     }
     on("omnibox.suggest") { call in
       call.reply(.success(window.omnibox.suggest(call.required("text")).json))
     }
-    on("history.stats") { call in
-      guard let history = window.history else { throw RPCError("history is unavailable") }
+    on("history.stats") { [unowned self] call in
+      let history = try self.history()
       call.reply(.success(try history.stats()))
     }
-    on("history.import") { call in
-      guard let history = window.history else { throw RPCError("history is unavailable") }
+    on("history.import") { [unowned self] call in
+      let history = try self.history()
       let profile = call.string("profile") ?? "Default"
       guard !profile.contains("/"), !profile.hasPrefix(".") else { throw RPCError("bad profile name") }
       // Tens of thousands of rows: off the main thread, on its own connection.
@@ -527,6 +527,11 @@ final class Commands {
   private func describe(_ group: TabGroup) -> [String: Any] {
     ["id": group.id, "name": group.name, "color": group.color.rawValue, "collapsed": group.collapsed,
      "tabs": window.tabs.filter { $0.group === group }.map(\.id)]
+  }
+
+  private func history() throws -> History {
+    guard let history = window.history else { throw RPCError("history is unavailable") }
+    return history
   }
 
   private func group(_ id: Int) throws -> TabGroup {

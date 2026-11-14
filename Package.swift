@@ -41,7 +41,8 @@ let package = Package(
     // CEF sub-process executable (GPU, Renderer, Plugin, Alerts helpers).
     .executableTarget(
       name: "KanHelper",
-      cxxSettings: cefCxx,
+      // KanPluginScheme.h is shared with the app's bridge.
+      cxxSettings: cefCxx + [.unsafeFlags(["-I\(root)/Sources/CEFBridge"])],
       linkerSettings: cefLink
     ),
   ],

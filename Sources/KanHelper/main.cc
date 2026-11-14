@@ -3,10 +3,9 @@
 #include "include/cef_app.h"
 #include "include/wrapper/cef_library_loader.h"
 #include "include/wrapper/cef_message_router.h"
+#include "KanPluginScheme.h"
 
 namespace {
-
-bool IsPluginURL(const std::string& url) { return url.rfind("kan://", 0) == 0; }
 
 // Defines kan.call on plugin pages, over the message router's kanQuery. The
 // browser side (CEFBridge/KanCEF.mm) runs the request as a Kan command.
@@ -24,24 +23,17 @@ const char kPluginBridge[] = R"JS((() => {
 // frame of a kan:// page) kan.call; other pages and frames get nothing.
 class KanHelperApp : public CefApp, public CefRenderProcessHandler {
  public:
-  KanHelperApp() {
-    CefMessageRouterConfig config;  // keep in step with RouterConfig in KanCEF.mm
-    config.js_query_function = "kanQuery";
-    config.js_cancel_function = "kanQueryCancel";
-    router_ = CefMessageRouterRendererSide::Create(config);
-  }
+  KanHelperApp() : router_(CefMessageRouterRendererSide::Create(kan::PluginRouterConfig())) {}
 
-  // Keep in step with KanApp::OnRegisterCustomSchemes in KanCEF.mm.
   void OnRegisterCustomSchemes(CefRawPtr<CefSchemeRegistrar> registrar) override {
-    registrar->AddCustomScheme("kan", CEF_SCHEME_OPTION_STANDARD | CEF_SCHEME_OPTION_SECURE |
-                                          CEF_SCHEME_OPTION_CORS_ENABLED | CEF_SCHEME_OPTION_FETCH_ENABLED);
+    kan::RegisterPluginScheme(registrar);
   }
 
   CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override { return this; }
 
   void OnContextCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                         CefRefPtr<CefV8Context> context) override {
-    if (!frame->IsMain() || !IsPluginURL(frame->GetURL())) return;
+    if (!frame->IsMain() || !kan::IsPluginURL(frame->GetURL())) return;
     router_->OnContextCreated(browser, frame, context);
     CefRefPtr<CefV8Value> result;
     CefRefPtr<CefV8Exception> exception;
