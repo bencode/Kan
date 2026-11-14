@@ -12,7 +12,7 @@ app       info config commands key default-browser
 tab       list open show close reopen next previous select move search discard
 page      goto back forward reload stop zoom text eval shot wait kill source
 group     list create add remove move rename color collapse expand ungroup close
-history   search delete stats import
+history   search graph delete stats import
 devtools  open close toggle inspect console
 omnibox   suggest
 window    shot address tabs-vertical tabs-collapse

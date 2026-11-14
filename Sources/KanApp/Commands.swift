@@ -375,6 +375,25 @@ final class Commands {
         since: call.int("since").map(Int64.init), until: call.int("until").map(Int64.init),
         limit: call.int("limit") ?? 50)))
     }
+    on("history.graph") { [unowned self] call in
+      guard let history = window.history else { throw RPCError("history is unavailable") }
+      var center = call.string("url")
+      if call.int("tab") != nil {
+        guard center == nil else { throw RPCError("give --url or --tab, not both") }
+        center = try target(call).browser.url
+      }
+      let today = Int64(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970 * 1000)
+      var graph = try history.graph(center: center, depth: call.int("depth") ?? 2,
+                                    since: call.int("since").map(Int64.init) ?? today,
+                                    until: call.int("until").map(Int64.init), actor: call.string("by"))
+      // Pages already open, so a view or agent can show the tab instead.
+      graph["nodes"] = (graph["nodes"] as? [[String: Any]] ?? []).map { node in
+        var node = node
+        node["tabs"] = window.tabs.filter { $0.browser.url == node["url"] as? String }.map(\.id)
+        return node
+      }
+      call.reply(.success(graph))
+    }
     on("history.delete") { call in
       guard let history = window.history else { throw RPCError("history is unavailable") }
       call.reply(.success(["deleted": try history.delete(url: call.required("url"))]))
@@ -473,6 +492,7 @@ final class Commands {
     info["devtools"] = tab.devtools != nil
     info["zoom"] = tab.browser.zoomPercent
     if let group = tab.group { info["group"] = group.id }
+    if let opener = tab.opener { info["opener"] = opener.id }
     if let reason = tab.browser.crashReason { info["crashReason"] = reason }
     return info
   }

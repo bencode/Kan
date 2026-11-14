@@ -171,6 +171,22 @@ class KanClient : public CefClient,
                  foreground:disposition != CEF_WOD_NEW_BACKGROUND_TAB];
     return true;
   }
+  // A plain link clicked with ⌘, ⌘⇧, ⇧ or the middle button: CEF asks here
+  // first and, left alone, would open it in this tab. As in Chrome it
+  // becomes a new tab (⇧ asks for a window; Kan has one, so a tab).
+  bool OnOpenURLFromTab(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
+                        const CefString &target_url, WindowOpenDisposition disposition,
+                        bool user_gesture) override {
+    if (disposition != CEF_WOD_NEW_FOREGROUND_TAB && disposition != CEF_WOD_NEW_BACKGROUND_TAB &&
+        disposition != CEF_WOD_NEW_WINDOW) {
+      return false;
+    }
+    KanBrowser *owner = owner_;
+    [owner.delegate browser:owner
+         wantsNewTabWithURL:ToNS(target_url)
+                 foreground:disposition != CEF_WOD_NEW_BACKGROUND_TAB];
+    return true;
+  }
   void OnAddressChange(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                        const CefString &url) override {
     if (!frame->IsMain()) return;

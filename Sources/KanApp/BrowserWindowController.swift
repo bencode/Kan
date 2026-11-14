@@ -26,6 +26,12 @@ final class Tab {
   var visitTime = Date.distantPast
   /// For a tab opened from another tab: the opener's visit at that moment.
   var openerVisit: Int64?
+  /// The tab whose page opened this one (a link opened in a new tab).
+  weak var opener: Tab?
+  /// Still part of the opener's run of new tabs, so the opener's next one
+  /// goes after it (Chrome's order; forgotten when the user moves on, see
+  /// select(index:)).
+  var inOpenerRun = false
   /// The tab group it belongs to (BrowserWindowController keeps a group's
   /// tabs next to each other).
   var group: TabGroup?
@@ -380,13 +386,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   @discardableResult
   func openTab(url: String, foreground: Bool, after anchor: Tab? = nil,
                title: String? = nil, deferred: Bool = false,
-               how: History.How? = nil, actor: String = "human", group: TabGroup? = nil) -> Tab {
+               how: History.How? = nil, actor: String = "human", group: TabGroup? = nil,
+               opener: Tab? = nil) -> Tab {
     let browser = KanBrowser(parent: content, url: url, title: title, deferred: deferred)
     browser.delegate = self  // creation is asynchronous: set before anything commits
     browser.setHidden(true)
     let tab = Tab(browser: browser)
     tab.intent = how.map { ($0, actor) }
     tab.group = group
+    tab.opener = opener
+    tab.inOpenerRun = opener != nil
+    tab.openerVisit = opener?.visit
     // In a group: after its last tab. Otherwise next to the anchor; a tab
     // that lands inside a group's run moves after the group.
     let anchorIndex = anchor.flatMap { a in a.group === group ? tabs.firstIndex { $0 === a } : nil }
@@ -407,6 +417,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
   func select(index: Int) {
     guard tabs.indices.contains(index) else { return }
+    // As in Chrome: moving to a tab outside the current family (the
+    // opener, its new tabs) ends every opener's run, so later link tabs
+    // go right after their opener again.
+    let shown = tabs[index], previous = activeTab
+    let related = shown === previous || shown.opener === previous || previous?.opener === shown
+      || (shown.opener != nil && shown.opener === previous?.opener)
+    if !related { for tab in tabs { tab.inOpenerRun = false } }
     tabs[index].group?.collapsed = false  // showing a tab opens its group
     activeTab?.lastActive = Date()
     activeIndex = index
@@ -917,9 +934,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
   func browser(_ browser: KanBrowser, wantsNewTabWithURL url: String, foreground: Bool) {
     let opener = tabs.first { $0.browser === browser }
-    // As in Chrome, a link opened from a tab in a group joins the group.
-    let tab = openTab(url: url, foreground: foreground, after: opener, how: .link, group: opener?.group)
-    tab.openerVisit = opener?.visit
+    // As in Chrome: a tab opened in the background goes after the ones its
+    // opener already opened (so A, B, C stay in that order); one opened in
+    // the foreground goes right next to its opener. A link opened from a
+    // tab in a group joins the group.
+    var anchor = opener
+    if !foreground, let opener, var i = tabs.firstIndex(where: { $0 === opener }) {
+      while i + 1 < tabs.count, tabs[i + 1].opener === opener, tabs[i + 1].inOpenerRun { i += 1 }
+      anchor = tabs[i]
+    }
+    openTab(url: url, foreground: foreground, after: anchor, how: .link, group: opener?.group, opener: opener)
   }
 
   // MARK: Actions

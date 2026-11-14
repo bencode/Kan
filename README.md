@@ -71,6 +71,7 @@ kan devtools open bottom         # right | bottom | left | window
 kan group create 3,5 --name Research --color blue   # tab groups, as in Chrome
 kan group list                   # also add, remove, rename, color, collapse, expand, ungroup, close
 kan history search rust --by agent   # visits opened by agents (--limit N)
+kan history graph --tab 3        # how today's pages led to each other, around this tab's page
 kan history import               # import Chrome's history (again: adds only new visits)
 kan cdp call Network.getCookies  # any Chrome DevTools Protocol method
 kan app key cmd+shift+t          # press any Kan shortcut, as a keyboard would
