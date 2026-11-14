@@ -20,7 +20,7 @@ final class Commands {
     "tabs.open": "{url, background?} → open a tab next to the active one",
     "tabs.activate": "{tab} → show a tab to the user",
     "tabs.close": "{tab}",
-    "tabs.discard": "{tab} → free a background tab's renderer; it reloads when shown or used",
+    "tabs.discard": "{tab?} → free a background tab's renderer; it reloads when shown or used. Without tab: what memory pressure does — the least recently used tab not playing media, in a call or holding form input (null if none)",
     "page.navigate": "{tab?, url}",
     "page.back": "{tab?}",
     "page.forward": "{tab?}",
@@ -67,6 +67,10 @@ final class Commands {
         let tab = try target(params, required: true)
         window.select(index: window.tabs.firstIndex { $0 === tab }!)
         reply(.success(describe(tab)))
+      case "tabs.discard" where params["tab"] == nil:
+        window.discardOne { [weak self] tab in
+          reply(.success(tab.map { self?.describe($0) ?? [:] } ?? NSNull()))
+        }
       case "tabs.discard":
         let tab = try target(params, required: true)
         guard tab.devtools == nil else { throw RPCError("tab \(tab.id) has DevTools open") }

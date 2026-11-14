@@ -39,6 +39,7 @@
 @end
 
 @interface KanBrowser ()
+@property(nonatomic, readwrite) BOOL capturingMedia;
 - (void)didCreate:(CefRefPtr<CefBrowser>)browser;
 - (void)didClose;
 - (void)updateURL:(NSString *)url transition:(uint32_t)transition;
@@ -121,6 +122,11 @@ class KanClient : public CefClient,
 
   // Renderer process lifecycle. Chromium already isolates tabs in separate
   // processes; deciding what the user and agents see afterwards is up to Kan.
+  void OnMediaAccessChange(CefRefPtr<CefBrowser> browser, bool has_video_access,
+                           bool has_audio_access) override {
+    [owner_ setCapturingMedia:has_video_access || has_audio_access];
+  }
+
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser, TerminationStatus status,
                                  int error_code, const CefString &error_string) override {
     [owner_ renderProcessTerminated:TerminationReason(status)];

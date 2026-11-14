@@ -112,6 +112,9 @@ typedef void (^KanDevToolsCompletion)(BOOL success, NSString *json);
 @property(nonatomic, readonly) NSInteger zoomPercent;
 /// Whether the page is at the default zoom.
 @property(nonatomic, readonly) BOOL zoomIsDefault;
+
+/// Whether the page is using the camera or microphone (a call, a recording).
+@property(nonatomic, readonly) BOOL capturingMedia;
 /// The CEF view showing the page, once the browser exists.
 @property(nonatomic, readonly, nullable) NSView *view;
 - (void)close;

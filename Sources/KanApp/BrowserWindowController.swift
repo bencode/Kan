@@ -6,7 +6,8 @@ final class Tab {
   private static var nextId = 1
   let id: Int
   let browser: KanBrowser
-  /// Last time the tab was shown; idle background tabs get discarded.
+  /// Last time the tab was shown or used by an agent; under memory pressure
+  /// the least recently used tabs are discarded first.
   var lastActive = Date()
   /// This tab's DevTools: the DevTools frontend in a browser of its own,
   /// connected to the page over the CDP port (see setDevTools).
@@ -347,34 +348,77 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
   // MARK: Memory
 
-  static let idleDiscardAfter: TimeInterval = 30 * 60
-  private var discardTimer: Timer?
   private var memoryPressure: DispatchSourceMemoryPressure?
+  private var relievingPressure = false
 
-  /// Free renderers of background tabs: on a timer for tabs idle longer than
-  /// `idleDiscardAfter`, and immediately when macOS reports memory pressure.
+  /// Free background tabs' renderers only when macOS reports critical memory
+  /// pressure, as Chrome does: one tab at a time, least recently used first,
+  /// until the pressure is gone. Otherwise tabs stay loaded.
   func startDiscarding() {
-    discardTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-      self?.discardTabs(idleFor: BrowserWindowController.idleDiscardAfter)
-    }
-    let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+    let source = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
     source.setEventHandler { [weak self, weak source] in
-      let critical = source?.data.contains(.critical) ?? false
-      self?.discardTabs(idleFor: critical ? 0 : 5 * 60)
+      guard let self, let event = source?.data else { return }
+      let started = !self.relievingPressure && event.contains(.critical)
+      self.relievingPressure = event.contains(.critical)
+      if started { self.discardNextTab() }  // one chain at a time
     }
     source.resume()
     memoryPressure = source
   }
 
-  @discardableResult
-  func discardTabs(idleFor seconds: TimeInterval) -> Int {
-    let cutoff = Date().addingTimeInterval(-seconds)
-    var count = 0
-    // A tab with DevTools open is being debugged; discarding would cut it off.
-    for tab in tabs where tab !== activeTab && tab.devtools == nil && tab.browser.loaded && tab.lastActive < cutoff {
-      if tab.browser.discard() { count += 1 }
+  /// While the pressure lasts, discard a tab every few seconds.
+  private func discardNextTab() {
+    guard relievingPressure else { return }
+    discardOne { [weak self] tab in
+      guard tab != nil else { return }  // nothing left to discard
+      DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self?.discardNextTab() }
     }
-    return count
+  }
+
+  /// Discard the least recently used background tab that can go (Chrome's
+  /// urgent discard, also on chrome://discards). Calls back with the tab, or
+  /// nil if every tab must stay.
+  func discardOne(_ done: @escaping (Tab?) -> Void) {
+    // A tab with DevTools open is being debugged; discarding would cut it off.
+    var candidates = tabs.filter { $0 !== activeTab && $0.browser.loaded && $0.devtools == nil }
+      .sorted { $0.lastActive < $1.lastActive }
+    func tryNext() {
+      guard !candidates.isEmpty else { return done(nil) }
+      let tab = candidates.removeFirst()
+      canDiscard(tab) { [weak self] ok in
+        guard let self else { return }
+        if ok, self.tabs.contains(where: { $0 === tab }), tab !== self.activeTab, tab.browser.discard() {
+          done(tab)
+        } else {
+          tryNext()
+        }
+      }
+    }
+    tryNext()
+  }
+
+  /// Chrome keeps a tab loaded when discarding would lose something: media
+  /// playing, a call (camera or microphone), or a form being filled in. A
+  /// page that cannot answer in time is kept too.
+  private func canDiscard(_ tab: Tab, _ done: @escaping (Bool) -> Void) {
+    guard !tab.browser.capturingMedia else { return done(false) }
+    let check = """
+      (() => {
+        const playing = [...document.querySelectorAll('video, audio')]
+          .some(m => !m.paused && !m.ended && !m.muted && m.volume > 0);
+        const edited = [...document.querySelectorAll('input, textarea, select')].some(e =>
+          e.type === 'checkbox' || e.type === 'radio' ? e.checked !== e.defaultChecked
+            : e.tagName === 'SELECT' ? [...e.options].some(o => o.selected !== o.defaultSelected)
+            : e.type !== 'hidden' && e.value !== e.defaultValue);
+        return !playing && !edited;
+      })()
+      """
+    tab.browser.devToolsMethod("Runtime.evaluate",
+                               params: "{\"expression\": \(Self.jsonString(check)), \"returnByValue\": true}",
+                               timeout: 2) { ok, json in
+      let result = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any]
+      done(ok && (result?["result"] as? [String: Any])?["value"] as? Bool == true)
+    }
   }
 
   // MARK: KanBrowserDelegate

@@ -8,7 +8,8 @@ let usage = """
   kan open <url> [--background]     open a tab
   kan activate <tab>                show a tab to the user
   kan close <tab>                   close a tab
-  kan discard <tab>                 free a background tab's memory (reloads when used)
+  kan discard [tab]                 free a background tab's memory (reloads when used);
+                                    no tab: the one memory pressure would pick
   kan goto <url> [--tab N]          navigate a tab (default: active)
   kan back | forward | reload [--tab N]   (reload also recovers a crashed tab)
   kan zoom in|out|reset [--tab N]   page zoom, per site as in Chrome
@@ -125,7 +126,9 @@ case "history":
 case "open": params["url"] = arg(1, "url"); printJSON(call("tabs.open", params))
 case "activate": params["tab"] = tabArg(1); printJSON(call("tabs.activate", params))
 case "close": params["tab"] = tabArg(1); printJSON(call("tabs.close", params))
-case "discard": params["tab"] = tabArg(1); printJSON(call("tabs.discard", params))
+case "discard":
+  if args.count > 1 { params["tab"] = tabArg(1) }
+  printJSON(call("tabs.discard", params))
 case "goto": params["url"] = arg(1, "url"); printJSON(call("page.navigate", params))
 case "back": printJSON(call("page.back", params))
 case "forward": printJSON(call("page.forward", params))
