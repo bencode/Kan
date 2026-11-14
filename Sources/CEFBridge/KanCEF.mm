@@ -143,7 +143,9 @@ class KanPluginSchemeFactory : public CefSchemeHandlerFactory {
 };
 
 /// `kan.call` on a plugin page arrives here (through the message router)
-/// and goes to the delegate, which runs it as a command.
+/// and goes to the delegate, which runs it as a command. `kan.on` arrives
+/// as one persistent query, {"subscribe":true}, that stays open while the
+/// page lives; events go out through it (Send).
 class KanPluginCallHandler : public CefMessageRouterBrowserSide::Handler {
  public:
   explicit KanPluginCallHandler(KanBrowser *owner) : owner_(owner) {}
@@ -155,6 +157,10 @@ class KanPluginCallHandler : public CefMessageRouterBrowserSide::Handler {
     std::string url = frame->GetURL();
     if (!frame->IsMain() || !IsPluginURL(url)) {
       callback->Failure(403, "kan.call is only available to Kan plugins");
+      return true;
+    }
+    if (persistent && request == "{\"subscribe\":true}") {
+      subscribers_[query_id] = callback;
       return true;
     }
     KanBrowser *owner = owner_;
@@ -176,8 +182,19 @@ class KanPluginCallHandler : public CefMessageRouterBrowserSide::Handler {
     return true;
   }
 
+  /// The page navigated or closed (or a subscription ended).
+  void OnQueryCanceled(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int64_t query_id) override {
+    subscribers_.erase(query_id);
+  }
+
+  /// An event (JSON) to every live kan.on subscription in this browser.
+  void Send(const std::string &json) {
+    for (auto &[id, callback] : subscribers_) callback->Success(json);
+  }
+
  private:
   __weak KanBrowser *owner_;
+  std::map<int64_t, CefRefPtr<Callback>> subscribers_;
 };
 
 NSString *TerminationReason(cef_termination_status_t status) {
@@ -250,12 +267,21 @@ class KanClient : public CefClient,
     // A frame's opener is the page it is in: the frame itself for the main
     // frame, the main frame for an iframe.
     std::string opener = frame->IsMain() ? frame->GetURL().ToString() : browser->GetMainFrame()->GetURL().ToString();
-    if (IsPluginURL(request->GetURL()) && !MayOpenPlugin(opener, request->GetTransitionType(), is_redirect)) {
+    std::string target = request->GetURL();
+    if (IsPluginURL(target) && !MayOpenPlugin(opener, request->GetTransitionType(), is_redirect)) {
+      return true;
+    }
+    // The side panel stays a plugin page: a link out of it opens a tab.
+    KanBrowser *owner = owner_;
+    if (owner.opensLinksInNewTab && frame->IsMain() && IsPluginURL(opener) && !IsPluginURL(target)) {
+      [owner.delegate browser:owner wantsNewTabWithURL:ToNS(target) foreground:YES];
       return true;
     }
     router_->OnBeforeBrowse(browser, frame);
     return false;
   }
+
+  void SendPluginEvent(const std::string &json) { calls_.Send(json); }
 
   // Renderer process lifecycle. Chromium already isolates tabs in separate
   // processes; deciding what the user and agents see afterwards is up to Kan.
@@ -786,6 +812,10 @@ static cef_zoom_command_t ToCefZoom(KanZoom command) {
 
 - (void)stop {
   if (browser_) browser_->StopLoad();
+}
+
+- (void)sendPluginEvent:(NSString *)json {
+  client_->SendPluginEvent(json.UTF8String);
 }
 
 - (void)close {

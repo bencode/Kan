@@ -32,6 +32,8 @@ final class Tab {
   /// goes after it (Chrome's order; forgotten when the user moves on, see
   /// select(index:)).
   var inOpenerRun = false
+  /// What plugins last heard about this tab (tab.updated sends changes only).
+  var reported: (url: String, title: String, loading: Bool)?
   /// The tab group it belongs to (BrowserWindowController keeps a group's
   /// tabs next to each other).
   var group: TabGroup?
@@ -94,6 +96,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   private let toolbar = TitleBarFillView()
   private let content = NSView()
   private let devTools = DevToolsDock()
+  /// Plugins beside the page (Chrome's side panel).
+  private let sidePanel = SidePanel()
+  /// The page with its docked DevTools, left of the side panel.
+  private let pageArea = NSView()
   /// Runs a command from the command table as the person (set by
   /// AppDelegate). Toolbar, tab strip and page buttons go through it, like
   /// the menus, so every action they take is a named command.
@@ -111,6 +117,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
                                               action: #selector(forwardClicked))
   private lazy var reloadButton = IconButton(symbol: "arrow.clockwise", label: "Reload", pointSize: 15, target: self,
                                              action: #selector(reloadClicked))
+  private lazy var panelButton = IconButton(symbol: "sidebar.right", label: "Show Side Panel", pointSize: 15,
+                                            target: self, action: #selector(panelClicked))
   private let address = AddressBar()
   private let zoomBubble = ZoomBubble()
   private let groupEditor = GroupEditorBubble()
@@ -228,11 +236,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     unresponsiveBar.onEnd = { [weak self] in self?.run("page.kill", [:]) }
     crashedView.isHidden = true
     unresponsiveBar.isHidden = true
+    sidePanel.onClose = { [weak self] in self?.run("panel.close", [:]) }
+    sidePanel.onChoose = { [weak self] id in self?.run("panel.open", ["plugin": id]) }
 
     let buttons = NSStackView(views: [backButton, forwardButton, reloadButton])
     buttons.spacing = 6  // arrows and spacing as in Chrome's toolbar
-    for view in [strip, sidebar, mainArea, toolbar, line, content, buttons, address, crashedView,
-                 unresponsiveBar] as [NSView] {
+    for view in [strip, sidebar, mainArea, toolbar, line, pageArea, content, buttons, address, panelButton,
+                 crashedView, unresponsiveBar] as [NSView] {
       view.translatesAutoresizingMaskIntoConstraints = false
     }
     root.addSubview(strip)
@@ -240,12 +250,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     root.addSubview(mainArea)
     mainArea.addSubview(toolbar)
     mainArea.addSubview(line)
-    mainArea.addSubview(content)
+    mainArea.addSubview(pageArea)
+    mainArea.addSubview(sidePanel.view)
+    pageArea.addSubview(content)
     // Page status overlays sit above the CEF views and follow the active tab.
-    mainArea.addSubview(crashedView)
-    mainArea.addSubview(unresponsiveBar)
+    pageArea.addSubview(crashedView)
+    pageArea.addSubview(unresponsiveBar)
     toolbar.addSubview(buttons)
     toolbar.addSubview(address)
+    toolbar.addSubview(panelButton)
 
     sidebarWidth = sidebar.widthAnchor.constraint(equalToConstant: expandedSidebarWidth)
     toolbarLeading = buttons.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor, constant: 10)
@@ -277,7 +290,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
       toolbarLeading,
       buttons.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
       address.leadingAnchor.constraint(equalTo: buttons.trailingAnchor, constant: 8),
-      address.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor, constant: -12),
+      address.trailingAnchor.constraint(equalTo: panelButton.leadingAnchor, constant: -8),
+      panelButton.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor, constant: -10),
+      panelButton.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
       address.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
       address.heightAnchor.constraint(equalToConstant: 30),
 
@@ -286,7 +301,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
       line.trailingAnchor.constraint(equalTo: mainArea.trailingAnchor),
       line.heightAnchor.constraint(equalToConstant: 1),
 
-      content.topAnchor.constraint(equalTo: line.bottomAnchor),
+      pageArea.topAnchor.constraint(equalTo: line.bottomAnchor),
+      pageArea.leadingAnchor.constraint(equalTo: mainArea.leadingAnchor),
+      pageArea.bottomAnchor.constraint(equalTo: mainArea.bottomAnchor),
+      pageArea.trailingAnchor.constraint(equalTo: sidePanel.view.leadingAnchor),
+      sidePanel.view.topAnchor.constraint(equalTo: line.bottomAnchor),
+      sidePanel.view.bottomAnchor.constraint(equalTo: mainArea.bottomAnchor),
+      sidePanel.view.trailingAnchor.constraint(equalTo: mainArea.trailingAnchor),
+
+      content.topAnchor.constraint(equalTo: pageArea.topAnchor),
 
       crashedView.topAnchor.constraint(equalTo: content.topAnchor),
       crashedView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
@@ -298,7 +321,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
       unresponsiveBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
       unresponsiveBar.heightAnchor.constraint(equalToConstant: UnresponsiveBar.height),
     ])
-    devTools.install(page: content, in: mainArea, below: line.bottomAnchor)
+    devTools.install(page: content, in: pageArea, below: pageArea.topAnchor)
     applyTabsLayout()
     devTools.onWindowClosed = { [weak self] in
       if let tab = self?.activeTab { self?.setDevTools(tab, open: false) }
@@ -367,6 +390,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
   func windowDidResize(_ notification: Notification) {
     alignTrafficLights()
+    sidePanel.containerDidResize()
     devTools.containerDidResize()
   }
   func windowDidBecomeKey(_ notification: Notification) { alignTrafficLights() }
@@ -437,6 +461,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     updateToolbar()
     updatePageStatus()
     updateDevTools()
+    if shown !== previous { sendPluginEvent("tab.activated", ["tab": shown.id]) }
     let tab = tabs[index]
     if tab.browser.url == "about:blank" || tab.browser.url.isEmpty {
       address.focus()
@@ -464,6 +489,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   }
 
   func closeAll() {
+    sidePanel.close()
     for tab in tabs {
       tab.devtools?.close()
       tab.browser.close()
@@ -856,6 +882,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     sidebar.update(tab.model)
     if tab === activeTab { updateToolbar() }
     saveSession()
+    reportUpdate(tab)
   }
 
   /// Record a visit when a tab's page changes (priv/design/history.md).
@@ -942,6 +969,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   }
 
   func browser(_ browser: KanBrowser, wantsNewTabWithURL url: String, foreground: Bool) {
+    // A link out of the side panel opens next to the tab the user sees.
+    if browser === sidePanel.browser {
+      openTab(url: url, foreground: foreground, after: activeTab, how: .link, group: activeTab?.group)
+      return
+    }
     let opener = tabs.first { $0.browser === browser }
     // As in Chrome: a tab opened in the background goes after the ones its
     // opener already opened (so A, B, C stay in that order); one opened in
@@ -957,9 +989,60 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
   // MARK: Actions
 
+  // MARK: Side panel and plugin events
+
+  /// The plugin in the side panel, nil while closed.
+  var panelPlugin: String? { sidePanel.plugin }
+
+  /// Open the side panel with `plugin`, or the one used last, or the first
+  /// plugin that has a side panel. Returns the plugin shown.
+  @discardableResult
+  func openPanel(_ plugin: String?) throws -> String {
+    let panels = Plugins.panels()
+    let last = KanRPC.defaults.string(forKey: "SidePanelPlugin")
+    guard let panel = plugin.map({ id in panels.first { $0.id == id } })
+      ?? panels.first(where: { $0.id == last }) ?? panels.first else {
+      if let plugin { throw RPCError("no side panel in plugin \"\(plugin)\"; see kan app plugins") }
+      throw RPCError("no plugin has a side panel; add \"side_panel\": {\"default_path\": \"panel.html\"} to its manifest.json")
+    }
+    sidePanel.open(panel, delegate: self)
+    KanRPC.defaults.set(panel.id, forKey: "SidePanelPlugin")
+    devTools.containerDidResize()
+    return panel.id
+  }
+
+  func closePanel() {
+    sidePanel.close()
+    devTools.containerDidResize()
+  }
+
+  /// `kan.on` events, to every plugin page that listens: the side panel and
+  /// plugin pages in tabs.
+  private func sendPluginEvent(_ event: String, _ data: [String: Any]) {
+    guard let json = try? JSONSerialization.data(withJSONObject: ["event": event, "data": data]) else { return }
+    let message = String(decoding: json, as: UTF8.self)
+    sidePanel.browser?.sendPluginEvent(message)
+    for tab in tabs where tab.browser.url.hasPrefix("kan://") { tab.browser.sendPluginEvent(message) }
+  }
+
+  /// tab.updated with what changed since plugins last heard (Chrome's
+  /// tabs.onUpdated changeInfo).
+  private func reportUpdate(_ tab: Tab) {
+    let now = (url: tab.browser.url, title: tab.browser.title, loading: tab.browser.loading)
+    var changes: [String: Any] = [:]
+    if now.url != tab.reported?.url { changes["url"] = now.url }
+    if now.title != tab.reported?.title { changes["title"] = now.title }
+    if now.loading != tab.reported?.loading { changes["loading"] = now.loading }
+    tab.reported = now
+    guard !changes.isEmpty else { return }
+    changes["tab"] = tab.id
+    sendPluginEvent("tab.updated", changes)
+  }
+
   // MARK: Actions (run through Commands)
 
   @objc private func backClicked() { run("page.back", [:]) }
+  @objc private func panelClicked() { run("panel.toggle", [:]) }
   @objc private func forwardClicked() { run("page.forward", [:]) }
   /// The toolbar button is Stop while loading, else Reload.
   @objc private func reloadClicked() { run(activeTab?.browser.loading == true ? "page.stop" : "page.reload", [:]) }

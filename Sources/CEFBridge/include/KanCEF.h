@@ -132,6 +132,13 @@ typedef void (^KanDevToolsCompletion)(BOOL success, NSString *json);
 @property(nonatomic, readonly, nullable) NSView *view;
 - (void)close;
 
+/// For a browser that must stay a plugin page (the side panel): a link out
+/// of it to a web page opens in a new tab instead.
+@property(nonatomic) BOOL opensLinksInNewTab;
+/// Deliver an event (JSON `{"event": …, "data": …}`) to the plugin page's
+/// `kan.on` handlers; nothing happens if the page has none.
+- (void)sendPluginEvent:(NSString *)json;
+
 /// For an unresponsive page: end its renderer process (the tab becomes
 /// crashed with reason "killed"). Returns NO if the page is not unresponsive.
 - (BOOL)terminateUnresponsive;

@@ -16,6 +16,7 @@ history   search graph delete stats import
 devtools  open close toggle inspect console
 omnibox   suggest
 window    shot address tabs-vertical tabs-collapse
+panel     open close toggle
 cdp       call
 ```
 
@@ -23,4 +24,4 @@ cdp       call
 - `--tab N` targets a tab (default: the one the user sees). Set `KAN_AGENT=<your name>`: pages you open are recorded as yours.
 - Open local files by path (`kan open report.html`). After editing a file the user has open, `kan page reload --tab N`. Keep files worth keeping in the `library` folder from `kan app info`.
 - Open tabs with `--background`; the visible tab belongs to the user.
-- Plugins are pages that drive Kan: a folder with `index.html` and `manifest.json` in the `directory` from `kan app plugins`, opened at `kan://<folder>/`, where `await kan.call("<group>.<verb>", {params})` runs any command.
+- Plugins are pages that drive Kan: a folder with `index.html` and `manifest.json` in the `directory` from `kan app plugins`, opened at `kan://<folder>/`, where `await kan.call("<group>.<verb>", {params})` runs any command and `kan.on("tab.activated" | "tab.updated", handler)` follows the user's tabs. Add `"side_panel": {"default_path": "panel.html"}` to show it beside the page (`kan panel open <id>`).

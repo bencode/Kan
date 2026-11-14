@@ -190,6 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
     submenu("View", [
       command("window.tabs-vertical"),
       command("window.tabs-collapse", [:], "L"),
+      command("panel.toggle"),
       .separator(),
       command("page.stop", [:], "."),
       hidden(command("page.reload", [:], "r")),

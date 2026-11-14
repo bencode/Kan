@@ -141,7 +141,7 @@ final class Commands {
       call.reply(.success(["version": "0.0.1", "cdpPort": Int(cdpPort),
                            "defaultBrowser": AppDelegate.isDefaultBrowser,
                            "tabsVertical": window.tabsVertical, "tabsCollapsed": window.tabsCollapsed,
-                           "library": config.libraryURL.path]))
+                           "library": config.libraryURL.path, "panel": window.panelPlugin.map { $0 as Any } ?? NSNull()]))
     }
     on("app.config") { call in call.reply(.success(config.json)) }
     on("app.commands") { call in call.reply(.success(CommandTable.json)) }
@@ -472,6 +472,21 @@ final class Commands {
     on("window.tabs-vertical", checked: { _ in window.tabsVertical }) { call in
       window.setTabsVertical(call.params["on"] as? Bool ?? !window.tabsVertical)
       call.reply(.success(["tabsVertical": window.tabsVertical]))
+    }
+    on("panel.open") { call in
+      call.reply(.success(["panel": try window.openPanel(call.string("plugin"))]))
+    }
+    on("panel.close") { call in
+      window.closePanel()
+      call.reply(.success(["panel": NSNull()]))
+    }
+    on("panel.toggle", checked: { _ in window.panelPlugin != nil }) { call in
+      if window.panelPlugin != nil {
+        window.closePanel()
+      } else {
+        try window.openPanel(nil)
+      }
+      call.reply(.success(["panel": window.panelPlugin.map { $0 as Any } ?? NSNull()]))
     }
     on("window.tabs-collapse", enabled: { _ in window.tabsVertical }, checked: { _ in window.tabsCollapsed }) { call in
       window.setTabsCollapsed(call.params["on"] as? Bool ?? !window.tabsCollapsed)

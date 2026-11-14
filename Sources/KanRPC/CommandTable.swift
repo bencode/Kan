@@ -76,6 +76,7 @@ public enum CommandTable {
     ("history", "visited pages, recorded in kan.db"),
     ("omnibox", "the address bar's suggestions"),
     ("window", "the browser window"),
+    ("panel", "the side panel: a plugin beside the page"),
     ("cdp", "raw Chrome DevTools Protocol"),
   ]
 
@@ -208,6 +209,13 @@ public enum CommandTable {
                 [.option("on", "true or false (default: switch)", kind: .bool)]),
     CommandSpec("window.tabs-collapse", "Collapse Vertical Tabs", "the tab sidebar as a narrow column of icons, or full width",
                 [.option("on", "true or false (default: switch)", kind: .bool)]),
+
+    CommandSpec("panel.open", "Open Side Panel",
+                "show a plugin's side panel right of the page (default: the one used last); "
+                  + "it stays while tabs change, and its commands act on the tab the user sees",
+                [.positional("plugin", "plugin id, from kan app plugins", required: false)], interactive: false),
+    CommandSpec("panel.close", "Close Side Panel", "hide the side panel", interactive: false),
+    CommandSpec("panel.toggle", "Show Side Panel", "open or close the side panel"),
 
     CommandSpec("cdp.call", "DevTools Protocol", "raw Chrome DevTools Protocol call",
                 [.positional("method", "e.g. Network.getCookies"),

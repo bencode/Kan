@@ -7,8 +7,10 @@
 
 namespace {
 
-// Defines kan.call on plugin pages, over the message router's kanQuery. The
-// browser side (CEFBridge/KanCEF.mm) runs the request as a Kan command.
+// Defines kan.call and kan.on on plugin pages, over the message router's
+// kanQuery. The browser side (CEFBridge/KanCEF.mm) runs a call as a Kan
+// command; events come back through one persistent query opened by the
+// first kan.on.
 const char kPluginBridge[] = R"JS((() => {
   const query = window.kanQuery;
   const call = (method, params = {}) => new Promise((resolve, reject) => query({
@@ -16,7 +18,30 @@ const char kPluginBridge[] = R"JS((() => {
     onSuccess: result => resolve(JSON.parse(result)),
     onFailure: (code, message) => reject(new Error(message)),
   }));
-  Object.defineProperty(window, "kan", { value: Object.freeze({ call }), enumerable: true });
+  const events = ["tab.activated", "tab.updated"];
+  const handlers = new Map(events.map(name => [name, new Set()]));
+  let subscribed = false;
+  const on = (name, handler) => {
+    if (!handlers.has(name)) throw new Error(`kan.on: unknown event ${name} (known: ${events.join(", ")})`);
+    if (typeof handler !== "function") throw new Error("kan.on(event, handler): handler must be a function");
+    handlers.get(name).add(handler);
+    if (!subscribed) {
+      subscribed = true;
+      query({
+        request: '{"subscribe":true}',
+        persistent: true,
+        onSuccess: message => {
+          const { event, data } = JSON.parse(message);
+          for (const h of handlers.get(event) ?? []) {
+            try { h(data); } catch (e) { console.error(e); }
+          }
+        },
+        onFailure: (code, message) => console.error("kan.on:", message),
+      });
+    }
+    return () => handlers.get(name).delete(handler);
+  };
+  Object.defineProperty(window, "kan", { value: Object.freeze({ call, on }), enumerable: true });
 })();)JS";
 
 // Runs in Kan's sub-processes. In renderers it gives plugin pages (the main

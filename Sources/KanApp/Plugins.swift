@@ -28,6 +28,18 @@ enum Plugins {
     let description: String?
     /// A path inside the plugin's folder.
     let icon: String?
+    /// The page shown in the side panel, a path inside the folder
+    /// (Chrome's `"side_panel": {"default_path": …}`).
+    let sidePanel: String?
+  }
+
+  /// A plugin that offers a side panel.
+  struct Panel {
+    let id: String
+    let name: String
+    let url: String
+    /// The icon file, if the manifest names one that exists.
+    let icon: URL?
   }
 
   struct Failure: Error, CustomStringConvertible {
@@ -57,6 +69,33 @@ enum Plugins {
   /// Every plugin, for `app.plugins`: id, name, version, description, icon,
   /// path, builtin; a plugin that cannot load says why in `error`.
   static func list() -> [[String: Any]] {
+    all().map { plugin in
+      var info: [String: Any] = ["id": plugin.id, "path": plugin.folder.path, "builtin": plugin.builtin]
+      switch plugin.manifest {
+      case .success(let manifest):
+        info["name"] = manifest.name
+        info["version"] = manifest.version
+        if let description = manifest.description { info["description"] = description }
+        if let icon = manifest.icon { info["icon"] = "kan://\(plugin.id)/\(icon)" }
+        if let panel = manifest.sidePanel { info["sidePanel"] = "kan://\(plugin.id)/\(panel)" }
+      case .failure(let error):
+        info["error"] = "\(error)"
+      }
+      return info
+    }
+  }
+
+  /// Plugins with a side panel, by id; those that do not load are left out.
+  static func panels() -> [Panel] {
+    all().compactMap { plugin in
+      guard case .success(let manifest) = plugin.manifest, let path = manifest.sidePanel else { return nil }
+      return Panel(id: plugin.id, name: manifest.name, url: "kan://\(plugin.id)/\(path)",
+                   icon: manifest.icon.flatMap { try? resolve(plugin.id, $0) })
+    }
+  }
+
+  /// Every plugin folder, user first, with its manifest or why it does not load.
+  private static func all() -> [(id: String, folder: URL, builtin: Bool, manifest: Result<Manifest, Error>)] {
     let directories = [userDirectory] + (builtinDirectory.map { [$0] } ?? [])
     let ids = Set(directories.flatMap { directory in
       ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
@@ -64,20 +103,13 @@ enum Plugins {
     })
     return ids.sorted().compactMap { id in
       guard let (folder, builtin) = folder(id) else { return nil }
-      var info: [String: Any] = ["id": id, "path": folder.path, "builtin": builtin]
-      do {
+      let manifest = Result<Manifest, Error> {
         guard isValidId(id) else {
           throw Failure("\(id): a plugin's folder name is its id: lowercase letters, digits and -")
         }
-        let manifest = try manifest(id, in: folder)
-        info["name"] = manifest.name
-        info["version"] = manifest.version
-        if let description = manifest.description { info["description"] = description }
-        if let icon = manifest.icon { info["icon"] = "kan://\(id)/\(icon)" }
-      } catch {
-        info["error"] = "\(error)"
+        return try self.manifest(id, in: folder)
       }
-      return info
+      return (id, folder, builtin, manifest)
     }
   }
 
@@ -121,7 +153,15 @@ enum Plugins {
     }
     guard let name = try text("name") else { throw Failure("\(file): \"name\" is required") }
     guard let version = try text("version") else { throw Failure("\(file): \"version\" is required") }
-    return Manifest(name: name, version: version, description: try text("description"), icon: try text("icon"))
+    var sidePanel: String?
+    if let value = fields["side_panel"] {
+      guard let panel = value as? [String: Any], let path = panel["default_path"] as? String, !path.isEmpty else {
+        throw Failure("\(file): \"side_panel\" must be like {\"default_path\": \"panel.html\"}")
+      }
+      sidePanel = path
+    }
+    return Manifest(name: name, version: version, description: try text("description"), icon: try text("icon"),
+                    sidePanel: sidePanel)
   }
 
   private static func isDirectory(_ url: URL) -> Bool {
