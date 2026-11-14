@@ -19,7 +19,18 @@ func call(_ method: String, _ params: [String: Any]) -> Any {
       connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) == 0
     }
   }
-  guard connected else { fail("Kan is not running (no socket at \(path))") }
+  guard connected else {
+    // Say why: Kan not running, or something (an agent's sandbox) in the way.
+    switch errno {
+    case ENOENT, ECONNREFUSED:
+      fail("Kan is not running (no socket at \(path))")
+    case EPERM, EACCES:
+      fail("not allowed to connect to Kan's socket at \(path); if this runs in a sandbox, "
+           + "allow it (Codex: [sandbox_workspace_write] network_access = true in ~/.codex/config.toml)")
+    default:
+      fail("cannot connect to Kan at \(path): \(String(cString: strerror(errno)))")
+    }
+  }
   guard writeAll(fd, KanRPC.encode(["id": 1, "method": method, "params": params])) else { fail("write failed") }
   guard let line = LineReader(fd: fd).next(), let response = KanRPC.decode(line) else { fail("no response") }
   close(fd)

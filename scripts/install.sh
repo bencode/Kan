@@ -53,6 +53,24 @@ mv "$DEST_DIR/.Kan.app.new" "$DEST"
 rm -rf "$DEST_DIR/.Kan.app.old"
 echo "installed $DEST"
 
+# The kan CLI on PATH, and the kan skill for agents (Claude Code, Codex).
+# Links point at fixed paths, so they survive every reinstall.
+link() { # target link
+  if [[ -e "$2" && ! -L "$2" ]]; then
+    echo "skipped $2: exists and is not a link" >&2
+  else
+    mkdir -p "$(dirname "$2")"
+    ln -sfn "$1" "$2"
+    echo "linked $2"
+  fi
+}
+if [[ "$DEST_DIR" == "$HOME/Applications" ]]; then
+  link "$DEST/Contents/Resources/bin/kan" "$HOME/.local/bin/kan"
+  for dir in "$HOME/.claude/skills" "$HOME/.codex/skills"; do
+    [[ -d "$dir" ]] && link "$ROOT/skills/kan" "$dir/kan"
+  done
+fi
+
 if [[ $WAS_RUNNING == 1 ]]; then
   open "$DEST"
   echo "reopened Kan"
