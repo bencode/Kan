@@ -178,6 +178,10 @@ public enum CommandTable {
     CommandSpec("window.shot", "Screenshot Window", "PNG of the whole Kan window as the user sees it",
                 [.positional("path", "output file")], interactive: false),
     CommandSpec("window.address", "Open Location…", "put the cursor in the address bar"),
+    CommandSpec("window.tabs-vertical", "Show Tabs Vertically", "tabs in a sidebar on the left, or back in the strip",
+                [.option("on", "true or false (default: switch)", kind: .bool)]),
+    CommandSpec("window.tabs-collapse", "Collapse Vertical Tabs", "the tab sidebar as a narrow column of icons, or full width",
+                [.option("on", "true or false (default: switch)", kind: .bool)]),
 
     CommandSpec("cdp.call", "DevTools Protocol", "raw Chrome DevTools Protocol call",
                 [.positional("method", "e.g. Network.getCookies"),

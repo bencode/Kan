@@ -35,9 +35,11 @@ final class Commands {
   /// synchronously inside a handler, so a per-request value is safe here.
   private var timeout = Commands.defaultTimeout
 
-  /// One command's implementation. `enabled` greys out its menu items.
+  /// One command's implementation. `enabled` greys out its menu items and
+  /// `checked` puts a checkmark on them (for on/off settings).
   private struct Handler {
     let enabled: ([String: Any]) -> Bool
+    let checked: ([String: Any]) -> Bool
     let run: (Call) throws -> Void
   }
 
@@ -91,9 +93,15 @@ final class Commands {
     handlers[method]?.enabled(params) ?? false
   }
 
+  /// Whether a menu item running the command shows a checkmark.
+  func isChecked(_ method: String, _ params: [String: Any]) -> Bool {
+    handlers[method]?.checked(params) ?? false
+  }
+
   private func on(_ name: String, enabled: @escaping ([String: Any]) -> Bool = { _ in true },
+                  checked: @escaping ([String: Any]) -> Bool = { _ in false },
                   _ run: @escaping (Call) throws -> Void) {
-    handlers[name] = Handler(enabled: enabled, run: run)
+    handlers[name] = Handler(enabled: enabled, checked: checked, run: run)
   }
 
   // MARK: Commands
@@ -105,7 +113,8 @@ final class Commands {
     // app
     on("app.info") { call in
       call.reply(.success(["version": "0.0.1", "cdpPort": Int(cdpPort),
-                           "defaultBrowser": AppDelegate.isDefaultBrowser]))
+                           "defaultBrowser": AppDelegate.isDefaultBrowser,
+                           "tabsVertical": window.tabsVertical, "tabsCollapsed": window.tabsCollapsed]))
     }
     on("app.commands") { call in call.reply(.success(CommandTable.json)) }
     on("app.key") { call in
@@ -391,6 +400,15 @@ final class Commands {
     on("window.address") { call in
       window.focusAddress()
       call.reply(.success(true))
+    }
+
+    on("window.tabs-vertical", checked: { _ in window.tabsVertical }) { call in
+      window.setTabsVertical(call.params["on"] as? Bool ?? !window.tabsVertical)
+      call.reply(.success(["tabsVertical": window.tabsVertical]))
+    }
+    on("window.tabs-collapse", enabled: { _ in window.tabsVertical }, checked: { _ in window.tabsCollapsed }) { call in
+      window.setTabsCollapsed(call.params["on"] as? Bool ?? !window.tabsCollapsed)
+      call.reply(.success(["tabsCollapsed": window.tabsCollapsed]))
     }
 
     // cdp

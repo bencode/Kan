@@ -104,6 +104,24 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   private let address = AddressBar()
   private let zoomBubble = ZoomBubble()
   private let groupEditor = GroupEditorBubble()
+  /// Chrome's vertical tabs (View > Show Tabs Vertically).
+  private let sidebar = VerticalTabsView()
+  /// The page column: toolbar, page and DevTools. Tabs sit above it
+  /// (horizontal) or left of it (vertical).
+  private let mainArea = NSView()
+  private var horizontalLayout: [NSLayoutConstraint] = []
+  private var verticalLayout: [NSLayoutConstraint] = []
+  private var sidebarWidth: NSLayoutConstraint!
+  /// The toolbar's buttons move right while the collapsed sidebar is
+  /// narrower than the traffic lights that share its row.
+  private var toolbarLeading: NSLayoutConstraint!
+  private var fullScreen = false
+  private(set) var tabsVertical = KanRPC.defaults.bool(forKey: "TabsVertical")
+  private(set) var tabsCollapsed = KanRPC.defaults.bool(forKey: "TabsCollapsed")
+  private var expandedSidebarWidth: CGFloat = {
+    let saved = KanRPC.defaults.double(forKey: "TabsSidebarWidth")
+    return saved > 0 ? CGFloat(saved) : 240
+  }()
   /// kan.db history; nil if the database could not be opened.
   var history: History?
 
@@ -147,6 +165,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     }
     strip.onEditGroup = { [weak self] id, chip in self?.editGroup(id, anchor: chip) }
     groupEditor.run = { [weak self] name, params in self?.run(name, params) }
+    sidebar.onSelect = strip.onSelect
+    sidebar.onClose = strip.onClose
+    sidebar.onNewTab = strip.onNewTab
+    sidebar.tabMenu = strip.tabMenu
+    sidebar.onToggleGroup = strip.onToggleGroup
+    sidebar.onEditGroup = strip.onEditGroup
+    sidebar.onCollapse = { [weak self] in self?.run("window.tabs-collapse", [:]) }
+    sidebar.onResize = { [weak self] width in self?.resizeSidebar(to: width) }
 
     toolbar.fill = Theme.page
     let line = FillView()
@@ -180,31 +206,50 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
     let buttons = NSStackView(views: [backButton, forwardButton, reloadButton])
     buttons.spacing = 6  // arrows and spacing as in Chrome's toolbar
-    for view in [strip, toolbar, line, content, buttons, address, crashedView, unresponsiveBar] as [NSView] {
+    for view in [strip, sidebar, mainArea, toolbar, line, content, buttons, address, crashedView,
+                 unresponsiveBar] as [NSView] {
       view.translatesAutoresizingMaskIntoConstraints = false
     }
     root.addSubview(strip)
-    root.addSubview(toolbar)
-    root.addSubview(line)
-    root.addSubview(content)
+    root.addSubview(sidebar)
+    root.addSubview(mainArea)
+    mainArea.addSubview(toolbar)
+    mainArea.addSubview(line)
+    mainArea.addSubview(content)
     // Page status overlays sit above the CEF views and follow the active tab.
-    root.addSubview(crashedView)
-    root.addSubview(unresponsiveBar)
+    mainArea.addSubview(crashedView)
+    mainArea.addSubview(unresponsiveBar)
     toolbar.addSubview(buttons)
     toolbar.addSubview(address)
 
-    NSLayoutConstraint.activate([
+    sidebarWidth = sidebar.widthAnchor.constraint(equalToConstant: expandedSidebarWidth)
+    toolbarLeading = buttons.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor, constant: 10)
+    horizontalLayout = [
       strip.topAnchor.constraint(equalTo: root.topAnchor),
       strip.leadingAnchor.constraint(equalTo: root.leadingAnchor),
       strip.trailingAnchor.constraint(equalTo: root.trailingAnchor),
       strip.heightAnchor.constraint(equalToConstant: TabStripView.height),
+      mainArea.topAnchor.constraint(equalTo: strip.bottomAnchor),
+      mainArea.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+    ]
+    verticalLayout = [
+      sidebar.topAnchor.constraint(equalTo: root.topAnchor),
+      sidebar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+      sidebar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+      sidebarWidth,
+      mainArea.topAnchor.constraint(equalTo: root.topAnchor),
+      mainArea.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+    ]
+    NSLayoutConstraint.activate([
+      mainArea.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+      mainArea.bottomAnchor.constraint(equalTo: root.bottomAnchor),
 
-      toolbar.topAnchor.constraint(equalTo: strip.bottomAnchor),
-      toolbar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-      toolbar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-      toolbar.heightAnchor.constraint(equalToConstant: 42),
+      toolbar.topAnchor.constraint(equalTo: mainArea.topAnchor),
+      toolbar.leadingAnchor.constraint(equalTo: mainArea.leadingAnchor),
+      toolbar.trailingAnchor.constraint(equalTo: mainArea.trailingAnchor),
+      toolbar.heightAnchor.constraint(equalToConstant: VerticalTabsView.headerHeight),
 
-      buttons.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor, constant: 10),
+      toolbarLeading,
       buttons.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
       address.leadingAnchor.constraint(equalTo: buttons.trailingAnchor, constant: 8),
       address.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor, constant: -12),
@@ -212,8 +257,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
       address.heightAnchor.constraint(equalToConstant: 30),
 
       line.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
-      line.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-      line.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+      line.leadingAnchor.constraint(equalTo: mainArea.leadingAnchor),
+      line.trailingAnchor.constraint(equalTo: mainArea.trailingAnchor),
       line.heightAnchor.constraint(equalToConstant: 1),
 
       content.topAnchor.constraint(equalTo: line.bottomAnchor),
@@ -228,18 +273,64 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
       unresponsiveBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
       unresponsiveBar.heightAnchor.constraint(equalToConstant: UnresponsiveBar.height),
     ])
-    devTools.install(page: content, in: root, below: line.bottomAnchor)
+    devTools.install(page: content, in: mainArea, below: line.bottomAnchor)
+    applyTabsLayout()
     devTools.onWindowClosed = { [weak self] in
       if let tab = self?.activeTab { self?.setDevTools(tab, open: false) }
     }
     root.layoutSubtreeIfNeeded()
   }
 
-  /// Center the traffic lights on the tab row. AppKit re-lays out the title
-  /// bar on resize and fullscreen changes, so this runs again from those hooks.
+  // MARK: Vertical tabs (as in Chrome)
+
+  /// Horizontal tab strip or the vertical sidebar (View > Show Tabs Vertically).
+  func setTabsVertical(_ on: Bool) {
+    guard on != tabsVertical else { return }
+    tabsVertical = on
+    KanRPC.defaults.set(on, forKey: "TabsVertical")
+    applyTabsLayout()
+  }
+
+  /// The sidebar as a narrow column of icons, or full width (Cmd+Shift+L).
+  func setTabsCollapsed(_ on: Bool) {
+    guard on != tabsCollapsed else { return }
+    tabsCollapsed = on
+    KanRPC.defaults.set(on, forKey: "TabsCollapsed")
+    applyTabsLayout()
+  }
+
+  private func applyTabsLayout() {
+    NSLayoutConstraint.deactivate(tabsVertical ? horizontalLayout : verticalLayout)
+    NSLayoutConstraint.activate(tabsVertical ? verticalLayout : horizontalLayout)
+    strip.isHidden = tabsVertical
+    sidebar.isHidden = !tabsVertical
+    sidebar.collapsed = tabsCollapsed
+    sidebarWidth.constant = tabsCollapsed ? VerticalTabsView.collapsedWidth : expandedSidebarWidth
+    let lights: CGFloat = fullScreen ? 0 : 84  // traffic lights and their margin
+    toolbarLeading.constant = tabsVertical && tabsCollapsed ? max(10, lights - VerticalTabsView.collapsedWidth + 4) : 10
+    window?.contentView?.layoutSubtreeIfNeeded()
+    alignTrafficLights()
+    devTools.containerDidResize()
+    sidebar.revealActiveRow()
+  }
+
+  /// Dragging the sidebar's edge; the width is kept for next time.
+  private func resizeSidebar(to width: CGFloat) {
+    guard !tabsCollapsed else { return }
+    expandedSidebarWidth = min(max(width, 160), 420)
+    sidebarWidth.constant = expandedSidebarWidth
+    KanRPC.defaults.set(Double(expandedSidebarWidth), forKey: "TabsSidebarWidth")
+  }
+
+  /// Center the traffic lights on the tab row, or on the toolbar row when
+  /// tabs are vertical (Chrome puts them in the sidebar's header). AppKit
+  /// re-lays out the title bar on resize and fullscreen changes, so this runs
+  /// again from those hooks.
   private func alignTrafficLights() {
     guard let window else { return }
-    let targetCenterFromTop: CGFloat = TabStripView.height - 15  // middle of a 30pt tab
+    let targetCenterFromTop: CGFloat = tabsVertical
+      ? VerticalTabsView.headerHeight / 2
+      : TabStripView.height - 15  // middle of a 30pt tab
     for (i, kind) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
       guard let button = window.standardWindowButton(kind), let bar = button.superview else { continue }
       let h = button.frame.height
@@ -255,9 +346,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   }
   func windowDidBecomeKey(_ notification: Notification) { alignTrafficLights() }
   func windowDidResignKey(_ notification: Notification) { alignTrafficLights() }
-  func windowWillEnterFullScreen(_ notification: Notification) { strip.leadingInset = 10 }
+  func windowWillEnterFullScreen(_ notification: Notification) {
+    fullScreen = true
+    strip.leadingInset = 10
+    sidebar.headerInset = 10
+    applyTabsLayout()
+  }
   func windowDidExitFullScreen(_ notification: Notification) {
+    fullScreen = false
     strip.leadingInset = 84
+    sidebar.headerInset = 84
+    applyTabsLayout()
     alignTrafficLights()
   }
 
@@ -347,7 +446,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   }
 
   private func syncStrip() {
-    strip.setTabs(tabs.map(\.model), groups: groups.map(\.model), activeId: activeTab?.id)
+    let models = tabs.map(\.model), groupModels = groups.map(\.model)
+    strip.setTabs(models, groups: groupModels, activeId: activeTab?.id)
+    sidebar.setTabs(models, groups: groupModels, activeId: activeTab?.id)
     saveSession()
   }
 
@@ -502,7 +603,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   /// Chrome's editor for a group, under its chip. A new group from the tab
   /// menu opens it too, so the person can name the group right away.
   func editGroup(_ id: Int, anchor: NSView? = nil) {
-    guard let group = group(id: id), let chip = anchor ?? strip.chip(for: id) else { return }
+    let row = tabsVertical ? sidebar.groupRow(for: id) : strip.chip(for: id)
+    guard let group = group(id: id), let chip = anchor ?? row else { return }
     groupEditor.show(group: group.model, colorName: group.color.rawValue, below: chip)
   }
 
@@ -649,6 +751,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
       history?.setTitle(browser.title, for: url)
     }
     strip.update(tab.model)
+    sidebar.update(tab.model)
     if tab === activeTab { updateToolbar() }
     saveSession()
   }
@@ -699,6 +802,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   func browserDidChangePageState(_ browser: KanBrowser) {
     guard let tab = tabs.first(where: { $0.browser === browser }) else { return }
     strip.update(tab.model)
+    sidebar.update(tab.model)
     if tab === activeTab { updatePageStatus() }
   }
 
@@ -727,6 +831,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     guard let tab = tabs.first(where: { $0.browser === browser }) else { return }
     if let favicon { FaviconCache.store(favicon, for: browser.url) }
     strip.update(tab.model)
+    sidebar.update(tab.model)
   }
 
   func browser(_ browser: KanBrowser, wantsNewTabWithURL url: String, foreground: Bool) {

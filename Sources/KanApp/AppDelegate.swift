@@ -182,6 +182,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
      command("devtools.inspect", [:], "c", optCmd),
      command("devtools.console", [:], "j", optCmd)].forEach { developer.submenu?.addItem($0) }
     submenu("View", [
+      command("window.tabs-vertical"),
+      command("window.tabs-collapse", [:], "L"),
+      .separator(),
       command("page.stop", [:], "."),
       hidden(command("page.reload", [:], "r")),
       command("page.reload", ["hard": true], "R", title: "Force Reload This Page"),
@@ -280,6 +283,7 @@ final class CommandMenuTarget: NSObject, NSMenuItemValidation {
 
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     guard let binding = item.representedObject as? Binding else { return true }
+    item.state = commands.isChecked(binding.name, binding.args) ? .on : .off
     return commands.isEnabled(binding.name, binding.args)
   }
 }
