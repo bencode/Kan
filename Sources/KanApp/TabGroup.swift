@@ -55,13 +55,13 @@ final class ClosureMenuItem: NSMenuItem {
 
   init(title: String, _ handler: @escaping () -> Void) {
     self.handler = handler
-    super.init(title: title, action: #selector(perform(_:)), keyEquivalent: "")
+    super.init(title: title, action: #selector(runHandler(_:)), keyEquivalent: "")
     target = self
   }
 
   required init(coder: NSCoder) { fatalError() }
 
-  @objc private func perform(_ sender: Any?) { handler() }
+  @objc private func runHandler(_ sender: Any?) { handler() }
 }
 
 /// A small colored dot for menus that list groups.
