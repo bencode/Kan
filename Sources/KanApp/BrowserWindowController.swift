@@ -29,8 +29,6 @@ final class Tab {
   /// The tab group it belongs to (BrowserWindowController keeps a group's
   /// tabs next to each other).
   var group: TabGroup?
-  /// For a local file: reloads the tab when the file changes.
-  var fileWatcher: FileWatcher?
   init(browser: KanBrowser) {
     id = Tab.nextId
     Tab.nextId += 1
@@ -428,8 +426,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
   func close(tab: Tab) {
     guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
-    tab.fileWatcher?.stop()
-    tab.fileWatcher = nil
     if tab.browser.url != "about:blank" { closedURLs.append(tab.browser.url) }
     tab.devtools?.close()
     tab.devtools = nil
@@ -841,28 +837,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     saveSession()
   }
 
-  /// A tab showing a local file reloads when the file changes, so an agent
-  /// can edit a page while the person reads it. Chromium keeps the scroll
-  /// position on reload; reloads are not new visits.
-  private func updateFileWatch(_ tab: Tab, url: String) {
-    let path = URL(string: url).flatMap { $0.isFileURL ? $0.path : nil }
-    guard path != tab.fileWatcher?.path else { return }
-    tab.fileWatcher?.stop()
-    tab.fileWatcher = path.map { path in
-      FileWatcher(path: path) { [weak tab] in
-        // A discarded tab reloads when shown anyway; do not wake it.
-        guard let tab, tab.browser.loaded else { return }
-        tab.browser.reload()
-      }
-    }
-  }
-
   /// Record a visit when a tab's page changes (priv/design/history.md).
   /// Reloads, subframes and repeats of the same URL (a discarded tab coming
   /// back, same-document updates) are not new visits.
   func browser(_ browser: KanBrowser, didNavigateTo url: String, transition: UInt32) {
     guard let tab = tabs.first(where: { $0.browser === browser }) else { return }  // not DevTools
-    updateFileWatch(tab, url: url)
     let intent = tab.intent
     tab.intent = nil
     let core = transition & 0xFF

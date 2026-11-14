@@ -117,7 +117,7 @@ final class Commands {
       call.reply(.success(["version": "0.0.1", "cdpPort": Int(cdpPort),
                            "defaultBrowser": AppDelegate.isDefaultBrowser,
                            "tabsVertical": window.tabsVertical, "tabsCollapsed": window.tabsCollapsed,
-                           "library": config.library.path]))
+                           "library": config.libraryURL.path]))
     }
     on("app.config") { call in call.reply(.success(config.json)) }
     on("app.commands") { call in call.reply(.success(CommandTable.json)) }

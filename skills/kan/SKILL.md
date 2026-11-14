@@ -21,5 +21,5 @@ cdp       call
 
 - `kan help <group> [verb]` shows usage; `kan app commands` gives every command with typed parameters.
 - `--tab N` targets a tab (default: the one the user sees). Set `KAN_AGENT=<your name>`: pages you open are recorded as yours.
-- Open local files by path (`kan open report.html`); a page reloads when its file changes, so you can edit what the user is reading. Keep files worth keeping in the `library` folder from `kan app info`.
+- Open local files by path (`kan open report.html`). After editing a file the user has open, `kan page reload --tab N`. Keep files worth keeping in the `library` folder from `kan app info`.
 - Open tabs with `--background`; the visible tab belongs to the user.

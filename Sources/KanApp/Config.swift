@@ -3,36 +3,37 @@ import KanRPC
 
 /// Kan's settings: a JSON file the person or their agent edits, with no
 /// settings screen (`kan app config` shows where it is and whether it is
-/// valid). Saving it applies it; a broken file keeps the last good values
+/// valid). It is read whenever a setting is used, so a saved file applies at
+/// once with nothing watching it; a broken file keeps the last good values
 /// and reports what is wrong.
 final class Config {
   static let defaultLibrary = "~/Kan"
 
   let path = KanRPC.configPath
-  /// Where files worth keeping go (agents' notes, guides), expanded.
-  private(set) var library = URL(fileURLWithPath: (Config.defaultLibrary as NSString).expandingTildeInPath)
-  /// What is wrong with the file, if anything.
-  private(set) var error: String?
-  /// The values as written, for `app.config`.
-  private(set) var values: [String: Any] = ["library": Config.defaultLibrary]
+  private var library = Config.defaultLibrary
+  private var error: String?
 
-  /// The folder (a new or replaced file) and the file (saved in place).
-  private var folderWatcher: DispatchSourceFileSystemObject?
-  private var fileWatcher: FileWatcher?
-  private var pending: DispatchWorkItem?
-
-  init() {
+  /// Where files worth keeping go (agents' notes, guides): expanded, and
+  /// created if missing.
+  var libraryURL: URL {
     load()
-    watch()
+    let url = URL(fileURLWithPath: (library as NSString).expandingTildeInPath).standardizedFileURL
+    try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
   }
 
-  /// Read the file. Missing: defaults. Invalid: keep what we have.
-  func load() {
-    defer { ensureLibrary() }
-    if fileWatcher?.gaveUp ?? true, FileManager.default.fileExists(atPath: path) {
-      fileWatcher = FileWatcher(path: path) { [weak self] in self?.changed() }
-    }
+  /// For `app.config`: the file, the values in effect, any error.
+  var json: [String: Any] {
+    let library = libraryURL.path  // loads the file
+    var info: [String: Any] = ["path": path, "values": ["library": self.library], "library": library]
+    if let error { info["error"] = error }
+    return info
+  }
+
+  /// Read the file. Missing: defaults. Invalid: keep the last good values.
+  private func load() {
     guard let data = FileManager.default.contents(atPath: path) else {
+      library = Config.defaultLibrary
       error = nil
       return
     }
@@ -51,16 +52,15 @@ final class Config {
       error = "\(name): unknown setting \"\(unknown)\" (known: library)"
       return
     }
-    var library = Config.defaultLibrary
     if let value = settings["library"] {
       guard let text = value as? String, !text.isEmpty else {
         error = "\(name): expected a path string for \"library\""
         return
       }
       library = text
+    } else {
+      library = Config.defaultLibrary
     }
-    self.library = URL(fileURLWithPath: (library as NSString).expandingTildeInPath).standardizedFileURL
-    values = ["library": library]
     error = nil
   }
 
@@ -74,36 +74,5 @@ final class Config {
     guard !reason.contains("line"), let offset = info["NSJSONSerializationErrorIndex"] as? Int else { return reason }
     let line = data.prefix(offset).filter { $0 == 0x0A }.count + 1
     return "line \(line): \(reason)"
-  }
-
-  private func ensureLibrary() {
-    try? FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
-  }
-
-  /// Editors save by replacing the file, so watch its folder.
-  private func watch() {
-    let folder = (path as NSString).deletingLastPathComponent
-    try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-    let fd = open(folder, O_EVTONLY)
-    guard fd >= 0 else { return }
-    let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .main)
-    source.setEventHandler { [weak self] in self?.changed() }
-    source.setCancelHandler { close(fd) }
-    source.resume()
-    folderWatcher = source
-  }
-
-  private func changed() {
-    pending?.cancel()
-    let work = DispatchWorkItem { [weak self] in self?.load() }
-    pending = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
-  }
-
-  /// For `app.config`.
-  var json: [String: Any] {
-    var info: [String: Any] = ["path": path, "values": values, "library": library.path]
-    if let error { info["error"] = error }
-    return info
   }
 }

@@ -7,7 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
   var server: RPCServer?
   /// Every command, run by menus, shortcuts, buttons and agents alike.
   var commands: Commands!
-  /// ~/.config/kan/config.json, applied when saved.
+  /// ~/.config/kan/config.json, read whenever a setting is used.
   let config = Config()
   private var menuTarget: CommandMenuTarget!
   /// Links macOS asked Kan to open before the window existed.
