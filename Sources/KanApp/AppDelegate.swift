@@ -7,6 +7,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
   var server: RPCServer?
   /// Every command, run by menus, shortcuts, buttons and agents alike.
   var commands: Commands!
+  /// ~/.config/kan/config.json, applied when saved.
+  let config = Config()
   private var menuTarget: CommandMenuTarget!
   /// Links macOS asked Kan to open before the window existed.
   private var pendingURLs: [String] = []
@@ -18,7 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
     } catch {
       NSLog("[kan] history unavailable: \(error)")
     }
-    commands = Commands(window: window)
+    commands = Commands(window: window, config: config)
     menuTarget = CommandMenuTarget(commands: commands)
     window.run = { [weak self] name, params in self?.menuTarget.run(name, params) }
     window.shortcut = { [weak self] name, params in self?.menuTarget.shortcut(name, params) }

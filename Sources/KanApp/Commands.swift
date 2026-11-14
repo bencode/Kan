@@ -29,6 +29,7 @@ enum Caller {
 /// person can do in Kan, an agent can do, and the other way round.
 final class Commands {
   let window: BrowserWindowController
+  let config: Config
   static let defaultTimeout: TimeInterval = 30
   /// Timeout for CDP calls made while handling the current request. Requests
   /// are handled one at a time on the main thread and CDP calls are issued
@@ -57,8 +58,9 @@ final class Commands {
 
   private var handlers: [String: Handler] = [:]
 
-  init(window: BrowserWindowController) {
+  init(window: BrowserWindowController, config: Config) {
     self.window = window
+    self.config = config
     register()
     assert(Set(handlers.keys) == Set(CommandTable.byName.keys),
            "commands without handler: \(Set(CommandTable.byName.keys).subtracting(handlers.keys)); "
@@ -107,15 +109,17 @@ final class Commands {
   // MARK: Commands
 
   private func register() {
-    let window = self.window
+    let window = self.window, config = self.config
     let active = { window.activeTab }
 
     // app
     on("app.info") { call in
       call.reply(.success(["version": "0.0.1", "cdpPort": Int(cdpPort),
                            "defaultBrowser": AppDelegate.isDefaultBrowser,
-                           "tabsVertical": window.tabsVertical, "tabsCollapsed": window.tabsCollapsed]))
+                           "tabsVertical": window.tabsVertical, "tabsCollapsed": window.tabsCollapsed,
+                           "library": config.library.path]))
     }
+    on("app.config") { call in call.reply(.success(config.json)) }
     on("app.commands") { call in call.reply(.success(CommandTable.json)) }
     on("app.key") { call in
       let events = try KeyInput.events(for: call.required("keys"), window: window.window)

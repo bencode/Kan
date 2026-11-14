@@ -23,6 +23,15 @@ public enum KanRPC {
       .appendingPathComponent("Library/Application Support/Kan", isDirectory: true)
   }
 
+  /// Kan's settings: ~/.config/kan/config.json, or config.json in
+  /// `$KAN_HOME` so a development instance keeps its own.
+  public static var configPath: String {
+    if let home = ProcessInfo.processInfo.environment["KAN_HOME"], !home.isEmpty {
+      return supportDirectory.appendingPathComponent("config.json").path
+    }
+    return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/kan/config.json").path
+  }
+
   /// Empty for the everyday Kan; for a `$KAN_HOME` instance, a stable tag
   /// derived from that path. All builds share one bundle identifier, so this
   /// keeps a development instance's preferences apart.

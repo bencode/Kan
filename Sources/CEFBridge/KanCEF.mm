@@ -323,6 +323,9 @@ class KanFaviconCallback : public CefDownloadImageCallback {
   NSString *pendingURL_;
   int nextMessageId_;
   NSMutableDictionary<NSNumber *, KanDevToolsCompletion> *pending_;
+  // Calls that run in the page's JavaScript context (Runtime.*); a new load
+  // destroys that context and Chromium never answers them.
+  NSMutableSet<NSNumber *> *inPage_;
   // DevTools calls made while the tab had no browser (deferred, discarded or
   // still being created): {method, params, timeout, completion}.
   NSMutableArray<NSDictionary *> *queued_;
@@ -344,6 +347,7 @@ class KanFaviconCallback : public CefDownloadImageCallback {
   _url = [url copy];
   _title = [title copy] ?: @"";
   pending_ = [NSMutableDictionary dictionary];
+  inPage_ = [NSMutableSet set];
   queued_ = [NSMutableArray array];
   client_ = new KanClient(self);
   if (!deferred) [self ensureLoaded];
@@ -437,6 +441,7 @@ class KanFaviconCallback : public CefDownloadImageCallback {
   NSString *error = ErrorJSON(discarding_ ? @"tab was discarded" : @"tab closed");
   for (KanDevToolsCompletion completion in pending_.allValues) completion(NO, error);
   [pending_ removeAllObjects];
+  [inPage_ removeAllObjects];
   if (discarding_) {
     discarding_ = NO;
     _loading = NO;
@@ -462,6 +467,7 @@ class KanFaviconCallback : public CefDownloadImageCallback {
   // Nothing will ever answer calls that were waiting on the dead renderer.
   NSDictionary<NSNumber *, KanDevToolsCompletion> *pending = [pending_ copy];
   [pending_ removeAllObjects];
+  [inPage_ removeAllObjects];
   for (KanDevToolsCompletion completion in pending.allValues) completion(NO, [self crashedError]);
 }
 
@@ -535,6 +541,7 @@ class KanFaviconCallback : public CefDownloadImageCallback {
 
 - (void)updateLoading:(BOOL)loading back:(BOOL)back forward:(BOOL)forward {
   if (loading && _pageState == KanPageStateCrashed) [self setPageState:KanPageStateOK reason:nil];
+  if (loading && !_loading) [self failInPageCalls];
   _loading = loading;
   _canGoBack = back;
   _canGoForward = forward;
@@ -659,6 +666,7 @@ static cef_zoom_command_t ToCefZoom(KanZoom command) {
                                                     options:0
                                                       error:nil];
   pending_[@(messageId)] = completion;
+  if ([method hasPrefix:@"Runtime."]) [inPage_ addObject:@(messageId)];
   if (!browser_->GetHost()->SendDevToolsMessage(message.bytes, message.length)) {
     [pending_ removeObjectForKey:@(messageId)];
     completion(NO, ErrorJSON(@"devtools message rejected"));
@@ -674,6 +682,7 @@ static cef_zoom_command_t ToCefZoom(KanZoom command) {
   KanDevToolsCompletion completion = pending_[@(messageId)];
   if (!completion) return;
   [pending_ removeObjectForKey:@(messageId)];
+  [inPage_ removeObject:@(messageId)];
   completion(NO, ErrorJSON([NSString stringWithFormat:@"timed out after %gs", timeout]));
 }
 
@@ -684,7 +693,19 @@ static cef_zoom_command_t ToCefZoom(KanZoom command) {
   }
 }
 
+/// A load started (navigation or reload, e.g. a watched file changed): calls
+/// still running in the old page would never answer, so fail them now.
+- (void)failInPageCalls {
+  for (NSNumber *messageId in [inPage_ copy]) {
+    KanDevToolsCompletion completion = pending_[messageId];
+    [pending_ removeObjectForKey:messageId];
+    if (completion) completion(NO, ErrorJSON(@"the page reloaded or navigated during the call; try again"));
+  }
+  [inPage_ removeAllObjects];
+}
+
 - (void)devToolsResult:(int)messageId success:(BOOL)success json:(NSString *)json {
+  [inPage_ removeObject:@(messageId)];
   KanDevToolsCompletion completion = pending_[@(messageId)];
   if (!completion) return;
   [pending_ removeObjectForKey:@(messageId)];

@@ -52,6 +52,8 @@ While Kan is running it listens on `~/Library/Application Support/Kan/kan.sock` 
 
 `scripts/install.sh` also links `kan` into `~/.local/bin` and the `kan` skill (`skills/kan`) into `~/.claude/skills` and `~/.codex/skills`, so Claude Code and Codex know Kan's commands. The skill only lists them: `kan help <group> [verb]` and `kan app commands` give exact usage, and errors say what was wrong. Codex's default sandbox blocks Kan's socket; allow it with `[sandbox_workspace_write] network_access = true` in `~/.codex/config.toml`.
 
+Settings live in `~/.config/kan/config.json` (`$KAN_HOME/config.json` for a development instance), with no settings screen: edit the file and saving applies it; `kan app config` shows its path, values and any error. The first setting is `library` (default `~/Kan`), the folder where agents keep files worth keeping. Local files open by path (`kan open report.html` from the caller's directory) and reload when they change, keeping the scroll position, so an agent can edit a page while you read it.
+
 Every action in Kan is a named command, `<group>.<verb>`, kept in one table (`Sources/KanRPC/CommandTable.swift`), as in Emacs: menus, shortcuts and toolbar buttons run these commands for the person, and agents run the same ones. `kan help` lists the groups, `kan help <group>` their commands.
 
 ```sh

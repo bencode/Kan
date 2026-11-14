@@ -191,6 +191,14 @@ while i < args.count {
     params[param.name] = value(text, for: param)
   }
 }
+// A relative path to an existing file means that file: kan runs in the
+// caller's directory, which Kan itself does not know.
+if ["tab.open", "page.goto"].contains(spec.name), let text = params["url"] as? String,
+   !text.contains("://"), !text.hasPrefix("/"), !text.hasPrefix("~") {
+  let path = (FileManager.default.currentDirectoryPath as NSString).appendingPathComponent(text)
+  if FileManager.default.fileExists(atPath: path) { params["url"] = (path as NSString).standardizingPath }
+}
+
 for param in spec.params where param.required && params[param.name] == nil {
   fail("missing <\(param.name)>\n\n\(help(spec))")
 }
