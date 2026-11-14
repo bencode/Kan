@@ -11,6 +11,7 @@ let usage = """
   kan discard <tab>                 free a background tab's memory (reloads when used)
   kan goto <url> [--tab N]          navigate a tab (default: active)
   kan back | forward | reload [--tab N]   (reload also recovers a crashed tab)
+  kan zoom in|out|reset [--tab N]   page zoom, per site as in Chrome
   kan kill [--tab N]                end an unresponsive page
   kan devtools [on|off|right|bottom|left|window] [--tab N]
                                     open / close DevTools, or open it on a side
@@ -105,6 +106,10 @@ case "goto": params["url"] = arg(1, "url"); printJSON(call("page.navigate", para
 case "back": printJSON(call("page.back", params))
 case "forward": printJSON(call("page.forward", params))
 case "reload": printJSON(call("page.reload", params))
+case "zoom":
+  guard args.count > 1 else { fail("usage: kan zoom in|out|reset [--tab N]") }
+  params["zoom"] = args[1]
+  printJSON(call("page.zoom", params))
 case "kill": printJSON(call("page.terminate", params))
 case "devtools":
   let mode = args.count > 1 ? args[1] : "on"

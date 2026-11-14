@@ -81,6 +81,15 @@ final class Commands {
         let tab = try target(params); tab.browser.goForward(); reply(.success(describe(tab)))
       case "page.reload":
         let tab = try target(params); tab.browser.reload(); reply(.success(describe(tab)))
+      case "page.zoom":
+        let tab = try target(params)
+        guard tab.browser.loaded else { throw RPCError("tab \(tab.id) is not loaded; activate it first") }
+        let steps: [String: KanZoom] = ["in": .in, "out": .out, "reset": .reset]
+        guard let name = params["zoom"] as? String, let step = steps[name] else {
+          throw RPCError("zoom must be in, out or reset")
+        }
+        window.zoom(tab, step)
+        reply(.success(describe(tab)))
       case "devtools.open", "devtools.close":
         let tab = try target(params)
         if let name = params["side"] as? String {
@@ -164,6 +173,7 @@ final class Commands {
     info["state"] = Commands.stateName(tab)
     info["loaded"] = tab.browser.loaded
     info["devtools"] = tab.devtools != nil
+    info["zoom"] = tab.browser.zoomPercent
     if let reason = tab.browser.crashReason { info["crashReason"] = reason }
     return info
   }

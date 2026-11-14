@@ -5,9 +5,16 @@ import AppKit
 final class AddressBar: FillView, NSTextFieldDelegate {
   var onSubmit: (String) -> Void = { _ in }
   var onCancel: () -> Void = {}
+  /// The zoom icon was clicked.
+  var onZoomIcon: () -> Void = {}
 
   private let field = AddressField()
   private let lock = NSImageView()
+  /// Shown while the page is not at the default zoom, as in Chrome.
+  private(set) lazy var zoomIcon = IconButton(symbol: "plus.magnifyingglass", label: "Zoom", pointSize: 12,
+                                              target: self, action: #selector(zoomIconClicked))
+  private var fieldTrailing: NSLayoutConstraint!
+  private var fieldBeforeZoom: NSLayoutConstraint!
   private var url = ""
   private var editing = false
 
@@ -31,16 +38,21 @@ final class AddressBar: FillView, NSTextFieldDelegate {
     field.delegate = self
     field.onFocus = { [weak self] in self?.beginEditing() }
 
-    for view in [lock, field] as [NSView] {
+    zoomIcon.isHidden = true
+    for view in [lock, field, zoomIcon] as [NSView] {
       view.translatesAutoresizingMaskIntoConstraints = false
       addSubview(view)
     }
+    fieldTrailing = field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10)
+    fieldBeforeZoom = field.trailingAnchor.constraint(equalTo: zoomIcon.leadingAnchor, constant: -2)
     NSLayoutConstraint.activate([
+      fieldTrailing,
+      zoomIcon.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+      zoomIcon.centerYAnchor.constraint(equalTo: centerYAnchor),
       lock.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 11),
       lock.centerYAnchor.constraint(equalTo: centerYAnchor),
       lock.widthAnchor.constraint(equalToConstant: 12),
       field.leadingAnchor.constraint(equalTo: lock.trailingAnchor, constant: 7),
-      field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
       field.centerYAnchor.constraint(equalTo: centerYAnchor),
     ])
   }
@@ -55,6 +67,18 @@ final class AddressBar: FillView, NSTextFieldDelegate {
   }
 
   var isEditing: Bool { editing }
+
+  /// Show the zoom icon for a non-default zoom (nil hides it).
+  func showZoom(percent: Int?) {
+    zoomIcon.isHidden = percent == nil
+    fieldTrailing.isActive = percent == nil
+    fieldBeforeZoom.isActive = percent != nil
+    guard let percent else { return }
+    zoomIcon.setSymbol(percent > 100 ? "plus.magnifyingglass" : "minus.magnifyingglass",
+                       label: "Zoom: \(percent)%", pointSize: 12)
+  }
+
+  @objc private func zoomIconClicked() { onZoomIcon() }
 
   func show(url: String) {
     self.url = url

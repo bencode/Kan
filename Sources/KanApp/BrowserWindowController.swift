@@ -75,6 +75,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   private lazy var forwardButton = IconButton(symbol: "chevron.right", label: "Forward", target: self, action: #selector(goForward(_:)))
   private lazy var reloadButton = IconButton(symbol: "arrow.clockwise", label: "Reload", target: self, action: #selector(reloadOrStop(_:)))
   private let address = AddressBar()
+  private let zoomBubble = ZoomBubble()
   private let crashedView = CrashedView()
   private let unresponsiveBar = UnresponsiveBar()
 
@@ -111,6 +112,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
     address.onSubmit = { [weak self] text in self?.navigate(text) }
     address.onCancel = { [weak self] in self?.activeTab?.browser.focus() }
+    address.onZoomIcon = { [weak self] in self?.showZoomBubble(autoClose: false) }
+    zoomBubble.onZoom = { [weak self] step in
+      guard let self, let tab = self.activeTab else { return }
+      self.zoom(tab, step)
+    }
+    zoomBubble.onClose = { [weak self] in self?.updateToolbar() }
 
     crashedView.onReload = { [weak self] in self?.activeTab?.browser.reload() }
     unresponsiveBar.onWait = { [weak self] in if let tab = self?.activeTab { self?.waitForPage(tab) } }
@@ -291,6 +298,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     forwardButton.isEnabled = browser.canGoForward
     reloadButton.setSymbol(browser.loading ? "xmark" : "arrow.clockwise", label: browser.loading ? "Stop" : "Reload")
     address.show(url: browser.url)
+    // As in Chrome, the icon stays while the bubble is open, even at 100%.
+    address.showZoom(percent: browser.zoomIsDefault && !zoomBubble.isShown ? nil : browser.zoomPercent)
+    if zoomBubble.isShown {
+      zoomBubble.update(percent: browser.zoomPercent, canZoomIn: browser.canZoom(.in), canZoomOut: browser.canZoom(.out))
+    }
     window?.title = activeTab?.displayTitle ?? "Kan"
     devTools.setWindowTitle(activeTab?.displayTitle ?? "")
   }
@@ -432,6 +444,28 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   @objc func reload(_ sender: Any?) { activeTab?.browser.reload() }
   @objc func forceReload(_ sender: Any?) { activeTab?.browser.reloadIgnoringCache() }
   @objc func stopLoading(_ sender: Any?) { activeTab?.browser.stop() }
+
+  @objc func zoomIn(_ sender: Any?) { activeTab.map { zoom($0, .in) } }
+  @objc func zoomOut(_ sender: Any?) { activeTab.map { zoom($0, .out) } }
+  @objc func actualSize(_ sender: Any?) { activeTab.map { zoom($0, .reset) } }
+
+  /// Zoom a tab's page. Chromium keeps zoom per site, so other tabs on the
+  /// same host follow. Shared by the menu, the zoom bubble and page.zoom.
+  func zoom(_ tab: Tab, _ step: KanZoom) {
+    tab.browser.zoom(step)
+    guard tab === activeTab else { return }
+    showZoomBubble(autoClose: true)
+  }
+
+  /// The zoom bubble under the address bar's zoom icon, as Chrome shows after
+  /// a zoom change or a click on the icon.
+  private func showZoomBubble(autoClose: Bool) {
+    guard let browser = activeTab?.browser else { return }
+    address.showZoom(percent: browser.zoomPercent)  // the bubble hangs from the icon
+    address.layoutSubtreeIfNeeded()
+    zoomBubble.show(percent: browser.zoomPercent, canZoomIn: browser.canZoom(.in),
+                    canZoomOut: browser.canZoom(.out), relativeTo: address.zoomIcon, autoClose: autoClose)
+  }
 
   /// View Source (Opt+Cmd+U): the page's source in a new tab, as in Chrome.
   @objc func viewSource(_ sender: Any?) {
@@ -652,6 +686,9 @@ extension BrowserWindowController: NSMenuItemValidation {
     switch item.action {
     case #selector(stopLoading(_:)): return activeTab?.browser.loading == true
     case #selector(viewSource(_:)): return !(activeTab?.browser.url.isEmpty ?? true)
+    case #selector(zoomIn(_:)): return activeTab?.browser.canZoom(.in) == true
+    case #selector(zoomOut(_:)): return activeTab?.browser.canZoom(.out) == true
+    case #selector(actualSize(_:)): return activeTab.map { !$0.browser.zoomIsDefault } ?? false
     default: return true
     }
   }

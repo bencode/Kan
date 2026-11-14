@@ -20,6 +20,13 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class KanBrowser;
 
+/// Page zoom steps, as Chrome's Zoom In / Zoom Out / Actual Size.
+typedef NS_ENUM(NSInteger, KanZoom) {
+  KanZoomOut = -1,
+  KanZoomReset = 0,
+  KanZoomIn = 1,
+};
+
 typedef NS_ENUM(NSInteger, KanPageState) {
   KanPageStateOK,
   /// The renderer process died; see crashReason. Reloading recovers.
@@ -92,6 +99,15 @@ typedef void (^KanDevToolsCompletion)(BOOL success, NSString *json);
 /// Reload bypassing the cache (Force Reload, Shift+Cmd+R).
 - (void)reloadIgnoringCache;
 - (void)stop;
+
+/// Zoom to Chrome's next or previous preset, or back to the default. Zoom is
+/// per site: Chromium applies it to every tab on the same host and remembers it.
+- (void)zoom:(KanZoom)command;
+- (BOOL)canZoom:(KanZoom)command;
+/// The page's zoom in percent, as Chrome shows it (100 when not loaded).
+@property(nonatomic, readonly) NSInteger zoomPercent;
+/// Whether the page is at the default zoom.
+@property(nonatomic, readonly) BOOL zoomIsDefault;
 /// The CEF view showing the page, once the browser exists.
 @property(nonatomic, readonly, nullable) NSView *view;
 - (void)close;

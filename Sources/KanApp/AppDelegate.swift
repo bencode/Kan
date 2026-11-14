@@ -80,6 +80,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
     }
     // Laid out like Chrome's menus (placement, grouping, names, shortcuts),
     // with only what Kan has.
+    func indented(_ item: NSMenuItem) -> NSMenuItem {
+      item.indentationLevel = 1
+      return item
+    }
     let w = window!
     submenu("Kan", [
       item("Hide Kan", #selector(NSApplication.hide(_:)), "h"),
@@ -117,6 +121,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
       item("Force Reload This Page", #selector(BrowserWindowController.forceReload(_:)), "R", target: w),
       .separator(),
       item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
+      indented(item("Actual Size", #selector(BrowserWindowController.actualSize(_:)), "0", target: w)),
+      indented(item("Zoom In", #selector(BrowserWindowController.zoomIn(_:)), "+", target: w)),
+      hidden(item("Zoom In", #selector(BrowserWindowController.zoomIn(_:)), "=", target: w)),
+      indented(item("Zoom Out", #selector(BrowserWindowController.zoomOut(_:)), "-", target: w)),
       .separator(),
       developer,
     ])

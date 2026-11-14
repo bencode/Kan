@@ -60,6 +60,7 @@ kan shot page.png              # screenshot a page, background tabs included
 kan winshot window.png         # screenshot the whole window
 kan cdp Network.getCookies     # any Chrome DevTools Protocol method
 kan reload --tab 3             # also recovers a crashed tab
+kan zoom in                    # page zoom: in | out | reset, per site as in Chrome
 kan discard 3                  # free a background tab's memory; it reloads when shown or used
 kan devtools bottom            # open DevTools: on | off | right | bottom | left | window
 kan key cmd+shift+t            # press any Kan shortcut, as a keyboard would

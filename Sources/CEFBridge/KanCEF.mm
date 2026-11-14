@@ -1,5 +1,6 @@
 #import "KanCEF.h"
 
+#include <cmath>
 #include <map>
 
 #include "include/cef_app.h"
@@ -569,6 +570,34 @@ class KanFaviconCallback : public CefDownloadImageCallback {
   if (browser_) browser_->ReloadIgnoreCache();
   else [self ensureLoaded];
 }
+static cef_zoom_command_t ToCefZoom(KanZoom command) {
+  switch (command) {
+    case KanZoomIn: return CEF_ZOOM_COMMAND_IN;
+    case KanZoomOut: return CEF_ZOOM_COMMAND_OUT;
+    default: return CEF_ZOOM_COMMAND_RESET;
+  }
+}
+
+- (void)zoom:(KanZoom)command {
+  if (browser_) browser_->GetHost()->Zoom(ToCefZoom(command));
+}
+
+- (BOOL)canZoom:(KanZoom)command {
+  return browser_ && browser_->GetHost()->CanZoom(ToCefZoom(command));
+}
+
+- (NSInteger)zoomPercent {
+  if (!browser_) return 100;
+  // Chromium zoom levels are logarithmic: factor = 1.2 ^ level.
+  return (NSInteger)lround(pow(1.2, browser_->GetHost()->GetZoomLevel()) * 100);
+}
+
+- (BOOL)zoomIsDefault {
+  if (!browser_) return YES;
+  CefRefPtr<CefBrowserHost> host = browser_->GetHost();
+  return fabs(host->GetZoomLevel() - host->GetDefaultZoomLevel()) < 0.001;
+}
+
 - (void)stop {
   if (browser_) browser_->StopLoad();
 }
