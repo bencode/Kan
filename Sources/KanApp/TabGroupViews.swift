@@ -47,7 +47,8 @@ final class GroupChipView: FillView {
 
   override var mouseDownCanMoveWindow: Bool { false }
 
-  /// The chip takes clicks over its label too (labels let the window move).
+  /// The chip takes clicks over its label too, so a press anywhere on it
+  /// toggles or drags the group.
   override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
 
   private func apply() {

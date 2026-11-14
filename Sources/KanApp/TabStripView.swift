@@ -248,6 +248,7 @@ final class TabStripView: FillView {
       onMoveTab(id, next, group)  // the controller re-renders the strip
     case .ended:
       dragging = nil
+      dropped = nil
       view.layer?.zPosition = 0
       needsLayout = true
     }
@@ -268,6 +269,7 @@ final class TabStripView: FillView {
     switch phase {
     case .began:
       draggingGroup = (id, x - chip.frame.minX)
+      dropped = nil
       ([chip] + members).forEach { $0.layer?.zPosition = 1 }
     case .moved:
       guard let grab = draggingGroup?.grabOffset else { return }
@@ -303,8 +305,7 @@ final class TabStripView: FillView {
 /// One tab: favicon (or spinner), title, close button.
 final class TabItemView: FillView {
   /// Clicks anywhere on the tab but its close button land on the tab
-  /// itself. Its labels would otherwise take them, and labels let the
-  /// window move, so dragging a tab dragged the window.
+  /// itself, not its labels, so a press anywhere on it selects or drags it.
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard let hit = super.hitTest(point) else { return nil }
     return hit === close || hit.isDescendant(of: close) ? hit : self
