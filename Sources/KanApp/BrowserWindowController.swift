@@ -89,10 +89,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   /// the menus, so every action they take is a named command.
   var run: (_ command: String, _ params: [String: Any]) -> Void = { _, _ in }
 
-  private lazy var backButton = IconButton(symbol: "chevron.left", label: "Back", target: self, action: #selector(backClicked))
-  private lazy var forwardButton = IconButton(symbol: "chevron.right", label: "Forward", target: self,
+  private lazy var backButton = IconButton(symbol: "arrow.left", label: "Back", pointSize: 15, target: self,
+                                           action: #selector(backClicked))
+  private lazy var forwardButton = IconButton(symbol: "arrow.right", label: "Forward", pointSize: 15, target: self,
                                               action: #selector(forwardClicked))
-  private lazy var reloadButton = IconButton(symbol: "arrow.clockwise", label: "Reload", target: self,
+  private lazy var reloadButton = IconButton(symbol: "arrow.clockwise", label: "Reload", pointSize: 15, target: self,
                                              action: #selector(reloadClicked))
   private let address = AddressBar()
   private let zoomBubble = ZoomBubble()
@@ -147,7 +148,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     unresponsiveBar.isHidden = true
 
     let buttons = NSStackView(views: [backButton, forwardButton, reloadButton])
-    buttons.spacing = 2
+    buttons.spacing = 6  // arrows and spacing as in Chrome's toolbar
     for view in [strip, toolbar, line, content, buttons, address, crashedView, unresponsiveBar] as [NSView] {
       view.translatesAutoresizingMaskIntoConstraints = false
     }
@@ -315,7 +316,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     guard let browser = activeTab?.browser else { return }
     backButton.isEnabled = browser.canGoBack
     forwardButton.isEnabled = browser.canGoForward
-    reloadButton.setSymbol(browser.loading ? "xmark" : "arrow.clockwise", label: browser.loading ? "Stop" : "Reload")
+    reloadButton.setSymbol(browser.loading ? "xmark" : "arrow.clockwise", label: browser.loading ? "Stop" : "Reload",
+                           pointSize: 15)
     address.show(url: browser.url)
     // As in Chrome, the icon stays while the bubble is open, even at 100%.
     address.showZoom(percent: browser.zoomIsDefault && !zoomBubble.isShown ? nil : browser.zoomPercent)
