@@ -1,9 +1,11 @@
 import AppKit
 import CEFBridge
 
-final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate, NSMenuItemValidation {
   var window: BrowserWindowController!
   var server: RPCServer?
+  /// Links macOS asked Kan to open before the window existed.
+  private var pendingURLs: [String] = []
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     window = BrowserWindowController()
@@ -11,10 +13,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
     // Always restore the previous session first; URLs given on the command
     // line open as extra tabs, like links opened from another app.
     if let session = SessionStore.load() { window.restore(session) }
-    let urls = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }
-    for (i, url) in urls.enumerated() {
-      window.openTab(url: AddressInput.resolve(url), foreground: i == urls.count - 1)
-    }
+    let urls = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }.map(AddressInput.resolve)
+    openLinks(urls + pendingURLs)
+    pendingURLs = []
     if window.tabs.isEmpty { window.openTab(url: "about:blank", foreground: true) }
     window.startDiscarding()
     window.showWindow(nil)
@@ -24,6 +25,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
       server = try RPCServer(commands: Commands(window: window))
     } catch {
       NSLog("[kan] rpc server failed: \(error)")
+    }
+  }
+
+  /// Links and HTML files from other apps (Kan as the default browser). Each
+  /// opens in a new tab and the last one is shown, as in Chrome.
+  func application(_ application: NSApplication, open urls: [URL]) {
+    let links = urls.map(\.absoluteString)
+    guard window != nil else { pendingURLs += links; return }  // still launching
+    openLinks(links)
+    window.showWindow(nil)
+    NSApp.activate(ignoringOtherApps: true)
+  }
+
+  private func openLinks(_ urls: [String]) {
+    for (i, url) in urls.enumerated() { window.openTab(url: url, foreground: i == urls.count - 1) }
+  }
+
+  // MARK: Default browser
+
+  /// Schemes whose links macOS does not send to Kan yet.
+  private static var schemesNotHandled: [String] {
+    ["http", "https"].filter { scheme in
+      guard let url = URL(string: "\(scheme)://kan.invalid"),
+            let handler = NSWorkspace.shared.urlForApplication(toOpen: url) else { return true }
+      return Bundle(url: handler)?.bundleIdentifier != Bundle.main.bundleIdentifier
+    }
+  }
+
+  static var isDefaultBrowser: Bool { schemesNotHandled.isEmpty }
+
+  /// Ask macOS to make Kan the default browser. macOS asks the user to
+  /// confirm ("Use Kan" / "Keep <current>"), as it does for Chrome.
+  @objc func makeDefaultBrowser(_ sender: Any?) {
+    claim(AppDelegate.schemesNotHandled)
+  }
+
+  /// One scheme at a time: each may bring up the confirmation, and macOS may
+  /// already have switched the other along with the first.
+  private func claim(_ schemes: [String]) {
+    guard let scheme = schemes.first else { return }
+    NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpenURLsWithScheme: scheme) { error in
+      DispatchQueue.main.async {
+        if let error { NSLog("[kan] default browser (\(scheme)): \(error)"); return }
+        self.claim(schemes.dropFirst().filter(AppDelegate.schemesNotHandled.contains))
+      }
     }
   }
 
@@ -86,6 +132,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
     }
     let w = window!
     submenu("Kan", [
+      item("Make Kan the Default Browser", #selector(makeDefaultBrowser(_:)), "", target: self),
+      .separator(),
       item("Hide Kan", #selector(NSApplication.hide(_:)), "h"),
       item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
       item("Show All", #selector(NSApplication.unhideAllApplications(_:)), ""),
@@ -160,5 +208,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
     submenu("Window", windowItems)
     NSApp.windowsMenu = main.items.last?.submenu
     return main
+  }
+
+  /// "Make Kan the Default Browser" is greyed out once it is.
+  func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    item.action == #selector(makeDefaultBrowser(_:)) ? !AppDelegate.isDefaultBrowser : true
   }
 }

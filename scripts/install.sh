@@ -44,6 +44,10 @@ fi
 mkdir -p "$DEST_DIR"
 rm -rf "$DEST_DIR/.Kan.app.new" "$DEST_DIR/.Kan.app.old"
 ditto "$SRC" "$DEST_DIR/.Kan.app.new"
+# The installed copy is the Kan you browse with, the one that can be the
+# default browser; development builds keep their own identifier.
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier dev.kan.browser" "$DEST_DIR/.Kan.app.new/Contents/Info.plist"
+codesign --force --deep --sign - "$DEST_DIR/.Kan.app.new" >/dev/null 2>&1
 [[ -d "$DEST" ]] && mv "$DEST" "$DEST_DIR/.Kan.app.old"
 mv "$DEST_DIR/.Kan.app.new" "$DEST"
 rm -rf "$DEST_DIR/.Kan.app.old"

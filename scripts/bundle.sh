@@ -15,7 +15,9 @@ BIN="$(swift build -c "$CONFIG" --show-bin-path)"
 # build/Kan.app keeps its open files and can still launch helper processes.
 FINAL="$ROOT/build/Kan.app"
 APP="$ROOT/build/.Kan.app.new"
-ID="dev.kan.browser"
+# Development builds get their own identifier so macOS never sends links to
+# them; install.sh switches the installed copy to dev.kan.browser.
+ID="${KAN_BUNDLE_ID:-dev.kan.browser.build}"
 VERSION="0.0.1"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resources/bin"
@@ -44,7 +46,18 @@ $4
 EOF
 }
 
-plist "$APP/Contents/Info.plist" Kan "$ID" "<key>NSPrincipalClass</key><string>KanApplication</string>"
+# http/https and HTML files make Kan eligible as the default web browser.
+plist "$APP/Contents/Info.plist" Kan "$ID" "<key>NSPrincipalClass</key><string>KanApplication</string>
+<key>CFBundleURLTypes</key><array><dict>
+  <key>CFBundleURLName</key><string>Web site URL</string>
+  <key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array>
+</dict></array>
+<key>CFBundleDocumentTypes</key><array><dict>
+  <key>CFBundleTypeName</key><string>HTML document</string>
+  <key>CFBundleTypeRole</key><string>Viewer</string>
+  <key>LSHandlerRank</key><string>Default</string>
+  <key>LSItemContentTypes</key><array><string>public.html</string><string>public.xhtml</string></array>
+</dict></array>"
 
 # CEF looks the helpers up by name: "<App> Helper", "<App> Helper (GPU)", ...
 for suffix in "" " (GPU)" " (Renderer)" " (Plugin)" " (Alerts)"; do

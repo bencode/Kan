@@ -25,7 +25,8 @@ final class Commands {
     "page.back": "{tab?}",
     "page.forward": "{tab?}",
     "page.reload": "{tab?} — also recovers a crashed tab",
-    "devtools.open": "{tab?, side?} → open the tab's DevTools; side: right | bottom | window",
+    "page.zoom": "{tab?, zoom: in | out | reset} → page zoom, per site as in Chrome",
+    "devtools.open": "{tab?, side?} → open the tab's DevTools; side: right | bottom | left | window",
     "devtools.close": "{tab?}",
     "page.terminate": "{tab?} → end an unresponsive page (it becomes crashed; reload to recover)",
     "page.text": "{tab?} → url, title, visible text",
@@ -43,6 +44,7 @@ final class Commands {
         reply(.success([
           "version": "0.0.1",
           "cdpPort": Int(cdpPort),
+          "defaultBrowser": AppDelegate.isDefaultBrowser,
           "methods": Commands.methods,
         ]))
       case "app.key":
