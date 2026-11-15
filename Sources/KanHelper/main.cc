@@ -13,8 +13,16 @@ namespace {
 // first kan.on.
 const char kPluginBridge[] = R"JS((() => {
   const query = window.kanQuery;
+  // Whether the person just clicked or typed (a user activation, which lasts
+  // a few seconds): kept now, before page scripts run, so they cannot
+  // redefine the getter. Kan counts such a call as the person's. This only
+  // attributes visits: the plugin's own scripts can still call kanQuery (it
+  // cannot be removed) with "gesture" set, but they can run any command
+  // anyway, and web pages get neither.
+  const activation = navigator.userActivation;
+  const isActive = Object.getOwnPropertyDescriptor(UserActivation.prototype, "isActive").get;
   const call = (method, params = {}) => new Promise((resolve, reject) => query({
-    request: JSON.stringify({ method, params }),
+    request: JSON.stringify({ method, params, gesture: isActive.call(activation) }),
     onSuccess: result => resolve(JSON.parse(result)),
     onFailure: (code, message) => reject(new Error(message)),
   }));

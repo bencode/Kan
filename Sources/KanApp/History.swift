@@ -9,7 +9,7 @@ import SQLite3
 /// who opened it, and `statements` holds what people and agents say about
 /// pages (tags for now). Times are Unix milliseconds.
 final class KanDB {
-  static let schemaVersion = 2
+  static let schemaVersion = 3
 
   let path: String
   private(set) var handle: OpaquePointer?
@@ -54,6 +54,11 @@ final class KanDB {
   static let migrations: [Int: String] = [
     // Time the person looked at the visit (ActiveTime); NULL: not known.
     2: "ALTER TABLE visits ADD COLUMN active_ms INTEGER;",
+    // Walk forward from a visit to the visits it led to (History.graph).
+    3: """
+      CREATE INDEX IF NOT EXISTS visits_by_from ON visits (from_visit) WHERE from_visit IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS visits_by_opener ON visits (opener_visit) WHERE opener_visit IS NOT NULL;
+      """,
   ]
 
   static let schema = """
@@ -87,6 +92,8 @@ final class KanDB {
     );
     CREATE INDEX IF NOT EXISTS visits_by_page ON visits (page_id, time);
     CREATE INDEX IF NOT EXISTS visits_by_time ON visits (time);
+    CREATE INDEX IF NOT EXISTS visits_by_from ON visits (from_visit) WHERE from_visit IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS visits_by_opener ON visits (opener_visit) WHERE opener_visit IS NOT NULL;
 
     CREATE VIRTUAL TABLE IF NOT EXISTS pages_search USING fts5 (
       title, url, content = 'pages', content_rowid = 'id', tokenize = 'trigram');

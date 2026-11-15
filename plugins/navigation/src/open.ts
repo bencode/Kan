@@ -3,10 +3,19 @@ import type { Page } from "./model";
 
 /**
  * Chrome's "switch to tab": a page open in a tab shows that tab; any other
- * opens in a new tab, in the background for Cmd-click or middle-click.
+ * opens in a new tab, in the background for Cmd-click or middle-click. A tab
+ * closed since the panel last looked is opened again.
  */
-export function openPage(page: Page, activeTab: number | null, event: MouseEvent) {
+export async function openPage(page: Page, activeTab: number | null, event: MouseEvent) {
   if (event.button === 2 || (activeTab !== null && page.tabs.includes(activeTab))) return;
   const background = event.metaKey || event.button === 1;
-  void (page.tabs.length ? kan.showTab(page.tabs[0]) : kan.openTab(page.url, background));
+  for (const tab of page.tabs) {
+    try {
+      await kan.showTab(tab);
+      return;
+    } catch {
+      // Closed meanwhile: try the next, or open the page.
+    }
+  }
+  await kan.openTab(page.url, background);
 }

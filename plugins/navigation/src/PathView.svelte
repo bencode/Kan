@@ -13,6 +13,8 @@
   let graph = $state<Graph | null>(null);
   let message = $state("");
   let list: HTMLElement | undefined = $state();
+  /** Pages whose hidden children the person asked to see. */
+  let unfolded = $state(new Set<number>());
   let shown = "";
   /** Bumped per load, so a slow answer never replaces a newer one. */
   let latest = 0;
@@ -47,7 +49,7 @@
     }
   }
 
-  const rows = $derived(graph ? pathRows(forest(graph)) : []);
+  const rows = $derived(graph ? pathRows(forest(graph), graph.center, unfolded) : []);
 
   const indent = (depth: number) => 8 + depth * 16;
 </script>
@@ -56,12 +58,13 @@
   <p class="empty">{message}</p>
 {:else if graph}
   <div bind:this={list}>
-    {#each rows as row (row.type === "page" ? row.page.id : row.key)}
+    {#each rows as row (row.type === "page" ? row.page.id : row.type === "also" ? row.key : `fold-${row.under.id}`)}
       {#if row.type === "page"}
         {@const p = row.page}
         <button
           class="row"
           class:current={p.id === graph.center}
+          class:transit={row.transit}
           style:padding-left="{indent(p.depth)}px"
           title="{p.title}&#10;{p.url}"
           onclick={e => openPage(p, tab?.id ?? null, e)}
@@ -84,6 +87,14 @@
             </span>
           </span>
         </button>
+      {:else if row.type === "fold"}
+        <button
+          class="also fold"
+          style:padding-left="{indent(row.under.depth + 1) + 12}px"
+          onclick={() => (unfolded = new Set([...unfolded, row.under.id]))}
+        >
+          + {row.count} {row.count === 1 ? "page" : "pages"}
+        </button>
       {:else}
         <button
           class="also"
@@ -98,3 +109,8 @@
   </div>
   {#if graph.truncated}<p class="note">Only the nearest pages are shown.</p>{/if}
 {/if}
+
+<style>
+  .transit { opacity: 0.55; font-size: 12px; }
+  .fold { font-style: italic; }
+</style>

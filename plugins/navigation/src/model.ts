@@ -61,14 +61,36 @@ export function forest(graph: Graph): Forest {
   return { pages, parent, order };
 }
 
-/** A row of the Path view: a page, or a link to a page shown elsewhere. */
+/** A row of the Path view: a page, a link to a page shown elsewhere, or a
+ * fold standing for the hidden pages under a page. */
 export type PathRow =
-  | { type: "page"; page: Page; tabEdge: boolean; search?: string }
-  | { type: "also"; page: Page; depth: number; tabEdge: boolean; key: string };
+  | { type: "page"; page: Page; tabEdge: boolean; search?: string; transit: boolean }
+  | { type: "also"; page: Page; depth: number; tabEdge: boolean; key: string }
+  | { type: "fold"; under: Page; count: number };
 
-/** The Path view's rows: the forest depth-first, and under each page the
- * other pages it led to that sit elsewhere in the tree. */
-export function pathRows({ pages, parent, order }: Forest): PathRow[] {
+/**
+ * The Path view's rows: the forest depth-first, folded so a long tree stays
+ * short. Shown: roots, the path from the root to `center`, the pages each
+ * page on that path led to, two levels under `center`, and the children of
+ * pages the person unfolded. Under a shown page whose children are hidden,
+ * one fold row counts what it hides.
+ */
+export function pathRows({ pages, parent, order }: Forest, center: number | undefined,
+                         unfolded: ReadonlySet<number>): PathRow[] {
+  const path = new Set<number>();
+  for (let id: number | undefined = center; id !== undefined; id = parent.get(id)?.id) path.add(id);
+  const below = (id: number, levels: number) => {
+    for (let p = parent.get(id), n = 1; p && n <= levels; p = parent.get(p.id), n++) if (p.id === center) return true;
+    return false;
+  };
+  const size = new Map<number, number>();
+  for (const page of [...order].reverse()) {
+    const up = parent.get(page.id)?.id;
+    size.set(page.id, (size.get(page.id) ?? 0) + 1);
+    if (up !== undefined) size.set(up, (size.get(up) ?? 0) + (size.get(page.id) ?? 0));
+  }
+  const shown = new Set<number>();
+  const folded = new Set<number>();  // pages whose hidden children have a fold row
   const above = (id: number) => {
     const set = new Set<number>();
     for (let p = parent.get(id); p; p = parent.get(p.id)) set.add(p.id);
@@ -76,8 +98,22 @@ export function pathRows({ pages, parent, order }: Forest): PathRow[] {
   };
   const rows: PathRow[] = [];
   for (const page of order) {
-    const edge = parent.get(page.id)?.edge;
-    rows.push({ type: "page", page, tabEdge: edge?.kind === "tab", search: edge?.search ?? page.searched });
+    const up = parent.get(page.id);
+    const visible = !up || (shown.has(up.id) &&
+      (path.has(page.id) || path.has(up.id) || below(page.id, 2) || unfolded.has(up.id)));
+    if (!visible) {
+      if (up && shown.has(up.id) && !folded.has(up.id)) {
+        folded.add(up.id);
+        // A page with one child hidden has them all hidden (the path's are
+        // always shown, and so are theirs): the fold counts its subtree.
+        rows.push({ type: "fold", under: pages.get(up.id)!, count: (size.get(up.id) ?? 1) - 1 });
+      }
+      continue;
+    }
+    shown.add(page.id);
+    const edge = up?.edge;
+    rows.push({ type: "page", page, tabEdge: edge?.kind === "tab", search: edge?.search ?? page.searched,
+                transit: isTransit(page.url) });
     // Where else the page led, other than back to where you came from.
     const ancestors = above(page.id);
     for (const e of page.out) {
@@ -89,6 +125,14 @@ export function pathRows({ pages, parent, order }: Forest): PathRow[] {
   return rows;
 }
 
+/** Sign-in, auth and redirect pages: kept in the path, drawn quietly. */
+export function isTransit(url: string): boolean {
+  const u = parse(url);
+  if (!u) return false;
+  return /\/(log-?in|sign-?in|signin|oauth2?|auth|sso|callback|redirect)(\/|$)/i.test(u.pathname)
+    || /(^|&)(next|redirect|redirect_uri|redirect_url|return_to|returnTo|continue)=/.test(u.search.slice(1));
+}
+
 function parse(url: string): URL | null {
   try {
     return new URL(url);
@@ -97,13 +141,15 @@ function parse(url: string): URL | null {
   }
 }
 
-/** "14:05", or "Nov 14 14:05" for another day. */
+/** "14:05", "Yesterday 14:05", or "Nov 12 14:05" for an earlier day. */
 export function clock(ms: number): string {
   const date = new Date(ms);
   const hm = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
-  return date.toDateString() === new Date().toDateString()
-    ? hm
-    : `${date.toLocaleDateString([], { month: "short", day: "numeric" })} ${hm}`;
+  const day = new Date();
+  if (date.toDateString() === day.toDateString()) return hm;
+  day.setDate(day.getDate() - 1);
+  if (date.toDateString() === day.toDateString()) return `Yesterday ${hm}`;
+  return `${date.toLocaleDateString([], { month: "short", day: "numeric" })} ${hm}`;
 }
 
 /** "45 s", "12 min", "3 h 5 min". */

@@ -9,11 +9,14 @@ enum Caller {
   case human
   case agent(String?)
   case plugin(String)
+  /// The person, through a plugin page: a call made right after they
+  /// clicked or typed in it.
+  case person(via: String)
 
   /// visits.actor: human, agent, agent:<name> or plugin:<id>.
   var actor: String {
     switch self {
-    case .human: return "human"
+    case .human, .person: return "human"
     case .agent(let name): return name.map { "agent:" + $0 } ?? "agent"
     case .plugin(let id): return "plugin:" + id
     }
@@ -21,8 +24,12 @@ enum Caller {
 
   /// How a page this caller opens or navigates to came about.
   var how: History.How {
-    if case .human = self { return .typed }
-    return .agent
+    switch self {
+    case .human: return .typed
+    // As in Chrome, where a page opened from chrome://history is a link.
+    case .person: return .link
+    case .agent, .plugin: return .agent
+    }
   }
 }
 
@@ -101,7 +108,8 @@ final class Commands {
       return reply(false, "kan.call(method, params): bad request")
     }
     let params = object["params"] as? [String: Any] ?? [:]
-    handle(method: method, params: params, caller: .plugin(plugin)) { result in
+    let caller: Caller = object["gesture"] as? Bool == true ? .person(via: plugin) : .plugin(plugin)
+    handle(method: method, params: params, caller: caller) { result in
       switch result {
       case .success(let value):
         guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed]) else {
