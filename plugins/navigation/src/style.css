@@ -12,8 +12,9 @@
 * { box-sizing: border-box }
 html, body { margin: 0; background: var(--bg); color: var(--fg);
   font: 13px/1.35 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif }
-main { padding: 6px 0 12px }
 
+.row, .also { border: 0; background: none; color: inherit; font: inherit; text-align: left;
+  width: calc(100% - 12px) }
 .row { display: flex; align-items: center; gap: 6px; margin: 0 6px; padding: 3px 10px 3px 0;
   border-radius: 6px; position: relative; cursor: default }
 .row:hover { background: var(--hover) }
@@ -33,5 +34,5 @@ main { padding: 6px 0 12px }
 .also { display: flex; gap: 4px; margin: 0 6px; padding: 1px 10px 1px 0; color: var(--dim); font-size: 11px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default }
 .also:hover { color: var(--fg) }
-.empty, .note { padding: 16px 14px; color: var(--dim) }
+.empty, .note { margin: 0; padding: 16px 14px; color: var(--dim) }
 .note { padding: 8px 14px; font-size: 11px }

@@ -1,7 +1,0 @@
-{
-  "name": "Navigation",
-  "version": "0.1.0",
-  "description": "How you got to the page you are on: today's pages and the links and tabs between them",
-  "icon": "icon.svg",
-  "side_panel": { "default_path": "panel.html" }
-}

@@ -1,0 +1,99 @@
+<script lang="ts">
+  // Two views of where you have been, beside the page: Path (how you got to
+  // the page you are on) and Time (where today's time went). Both follow the
+  // tab the person sees.
+  import { kan, type Tab } from "./kan";
+  import PathView from "./PathView.svelte";
+  import TimeView from "./TimeView.svelte";
+
+  type View = "path" | "time";
+  const views: { id: View; name: string }[] = [
+    { id: "path", name: "Path" },
+    { id: "time", name: "Time" },
+  ];
+
+  let view = $state<View>(remembered());
+  /** The tab the person sees. */
+  let tab = $state<Tab | null>(null);
+  /** Bumped when something the views show may have changed. */
+  let changes = $state(0);
+  let error = $state("");
+
+  function remembered(): View {
+    try {
+      return localStorage.getItem("view") === "time" ? "time" : "path";
+    } catch {
+      return "path";
+    }
+  }
+
+  function choose(next: View) {
+    view = next;
+    try {
+      localStorage.setItem("view", next);
+    } catch {
+      // Not remembered; the view still changes.
+    }
+  }
+
+  let timer = 0;
+  function refreshSoon() {
+    clearTimeout(timer);
+    timer = setTimeout(refresh, 150);
+  }
+
+  async function refresh() {
+    try {
+      tab = (await kan.tabs()).find(t => t.active) ?? null;
+      error = "";
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    }
+    changes++;
+  }
+
+  $effect(() => {
+    const offs = [
+      kan.on("tab.activated", refreshSoon),
+      // A new address, or a load that finished (its visit is written by then).
+      kan.on("tab.updated", e => {
+        if (e.url !== undefined || e.loading === false) refreshSoon();
+      }),
+    ];
+    void refresh();
+    return () => offs.forEach(off => off());
+  });
+</script>
+
+<header>
+  <div class="switch" role="tablist">
+    {#each views as v (v.id)}
+      <button role="tab" aria-selected={view === v.id} class:on={view === v.id} onclick={() => choose(v.id)}>
+        {v.name}
+      </button>
+    {/each}
+  </div>
+</header>
+
+<main>
+  {#if error}
+    <p class="empty">{error}</p>
+  {:else if view === "path"}
+    <PathView {tab} {changes} />
+  {:else}
+    <TimeView {tab} {changes} />
+  {/if}
+</main>
+
+<style>
+  header {
+    position: sticky; top: 0; z-index: 1; padding: 8px 10px; background: var(--bg);
+    border-bottom: 1px solid var(--line);
+  }
+  .switch { display: inline-flex; padding: 2px; border-radius: 7px; background: var(--chip); }
+  .switch button {
+    border: 0; background: none; color: var(--fg); font: inherit; padding: 2px 12px; border-radius: 5px;
+  }
+  .switch button.on { background: var(--bg); box-shadow: 0 0 0 0.5px var(--line), 0 1px 2px rgba(0, 0, 0, 0.08); }
+  main { padding: 6px 0 12px; }
+</style>

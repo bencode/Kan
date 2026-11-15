@@ -26,10 +26,18 @@ cp "$BIN/KanApp" "$APP/Contents/MacOS/Kan"
 cp "$BIN/kan" "$APP/Contents/Resources/bin/kan"
 ditto "vendor/cef/Release/Chromium Embedded Framework.framework" \
   "$APP/Contents/Frameworks/Chromium Embedded Framework.framework"
-# Plugins that come with Kan (kan://<id>/); a user plugin with the same id wins.
-if [[ -d plugins ]] && [[ -n "$(ls -A plugins)" ]]; then
-  ditto plugins "$APP/Contents/Resources/plugins"
-fi
+# Plugins that come with Kan (kan://<id>/); a user plugin with the same id
+# wins. One with a package.json is built (npm run build into dist/).
+for plugin in plugins/*/; do
+  [[ -d "$plugin" ]] || continue
+  id=$(basename "$plugin")
+  if [[ -f "$plugin/package.json" ]]; then
+    (cd "$plugin" && npm ci --silent --no-audit --no-fund && npm run --silent build >/dev/null)
+    ditto "$plugin/dist" "$APP/Contents/Resources/plugins/$id"
+  else
+    ditto "$plugin" "$APP/Contents/Resources/plugins/$id"
+  fi
+done
 
 plist() { # path executable identifier extra-keys
   cat > "$1" <<EOF

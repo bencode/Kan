@@ -121,7 +121,14 @@ class KanPluginSchemeFactory : public CefSchemeHandlerFactory {
     std::string url = request->GetURL();
     cef_resource_type_t type = request->GetResourceType();
     bool page = type == RT_MAIN_FRAME || type == RT_SUB_FRAME;
-    if (!page && (!frame || PluginOrigin(frame->GetURL()) != PluginOrigin(url))) {
+    // Who asks: the frame, or, for files fetched while the page is still
+    // committing (module scripts, preloads), the request's Origin header or
+    // referrer, which only the plugin's own pages can set to its origin.
+    std::string origin = PluginOrigin(url);
+    bool own = frame && PluginOrigin(frame->GetURL()) == origin;
+    own = own || PluginOrigin(request->GetReferrerURL()) == origin;
+    own = own || PluginOrigin(request->GetHeaderByName("Origin")) == origin;
+    if (!page && !own) {
       return PlainResponse(403, "kan: a plugin's files load only into its own pages");
     }
     CefURLParts parts;

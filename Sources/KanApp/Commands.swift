@@ -141,7 +141,8 @@ final class Commands {
       call.reply(.success(["version": "0.0.1", "cdpPort": Int(cdpPort),
                            "defaultBrowser": AppDelegate.isDefaultBrowser,
                            "tabsVertical": window.tabsVertical, "tabsCollapsed": window.tabsCollapsed,
-                           "library": config.libraryURL.path, "panel": window.panelPlugin.map { $0 as Any } ?? NSNull()]))
+                           "library": config.libraryURL.path, "panel": window.panelPlugin.map { $0 as Any } ?? NSNull(),
+                           "attention": window.activeTime.attention]))
     }
     on("app.config") { call in call.reply(.success(config.json)) }
     on("app.commands") { call in call.reply(.success(CommandTable.json)) }
@@ -420,6 +421,15 @@ final class Commands {
         return node
       }
       call.reply(.success(graph))
+    }
+    on("history.time") { [unowned self] call in
+      let history = try self.history()
+      let per = call.string("per") ?? "page"
+      guard ["page", "host"].contains(per) else { throw RPCError("--per is page or host, not \"\(per)\"") }
+      let today = Int64(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970 * 1000)
+      call.reply(.success(try history.time(since: call.int("since").map(Int64.init) ?? today,
+                                           until: call.int("until").map(Int64.init), actor: call.string("by"),
+                                           perHost: per == "host", limit: call.int("limit") ?? 20)))
     }
     on("history.delete") { [unowned self] call in
       let history = try self.history()

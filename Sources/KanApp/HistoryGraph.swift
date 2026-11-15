@@ -119,6 +119,8 @@ extension History {
     let search: String?
     let fromVisit, openerVisit: Int64?
     let hidden: Bool
+    /// Time the person looked at it; nil: not known.
+    let activeMs: Int64?
     /// The visit it was reached from, in the same tab or from the opener.
     var referrer: Int64? { fromVisit ?? openerVisit }
     /// Not a node of its own: paths go through it.
@@ -127,7 +129,7 @@ extension History {
 
   private func visits(where condition: String, _ values: [Any?]) throws -> [GraphVisit] {
     let sql = """
-      SELECT v.id, v.page_id, v.time, v.actor, v.how, v.search, v.from_visit, v.opener_visit,
+      SELECT v.id, v.page_id, v.time, v.actor, v.how, v.search, v.from_visit, v.opener_visit, v.active_ms,
              p.url, p.title, p.hidden
       FROM visits v JOIN pages p ON p.id = v.page_id WHERE \(condition) ORDER BY v.time
       """
@@ -136,7 +138,8 @@ extension History {
                  url: row["url"] as? String ?? "", title: row["title"] as? String ?? "",
                  actor: row["actor"] as? String ?? "", how: row["how"] as? String ?? "",
                  search: row["search"] as? String, fromVisit: row["from_visit"] as? Int64,
-                 openerVisit: row["opener_visit"] as? Int64, hidden: (row["hidden"] as? Int64 ?? 0) != 0)
+                 openerVisit: row["opener_visit"] as? Int64, hidden: (row["hidden"] as? Int64 ?? 0) != 0,
+                 activeMs: row["active_ms"] as? Int64)
     }
   }
 
@@ -147,6 +150,7 @@ extension History {
     var first = Int64.max, last: Int64 = 0
     var actors: [String] = []
     var searched: String?
+    var activeMs: Int64?
 
     init(id: Int64, url: String, title: String) {
       self.id = id
@@ -159,6 +163,7 @@ extension History {
       first = min(first, visit.time)
       last = max(last, visit.time)
       if !actors.contains(visit.actor) { actors.append(visit.actor) }
+      if let ms = visit.activeMs { activeMs = (activeMs ?? 0) + ms }
     }
 
     var json: [String: Any] {
@@ -166,6 +171,7 @@ extension History {
       // A page only reached from outside the range has no visits in it.
       if visits > 0 { json["first"] = first; json["last"] = last }
       if let searched { json["searched"] = searched }
+      if let activeMs { json["active_ms"] = activeMs }
       return json
     }
   }

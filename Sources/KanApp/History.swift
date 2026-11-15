@@ -9,7 +9,7 @@ import SQLite3
 /// who opened it, and `statements` holds what people and agents say about
 /// pages (tags for now). Times are Unix milliseconds.
 final class KanDB {
-  static let schemaVersion = 1
+  static let schemaVersion = 2
 
   let path: String
   private(set) var handle: OpaquePointer?
@@ -49,7 +49,10 @@ final class KanDB {
 
   /// SQL that brings a database from version n - 1 to n. `schema` must
   /// create the same tables directly.
-  static let migrations: [Int: String] = [:]
+  static let migrations: [Int: String] = [
+    // Time the person looked at the visit (ActiveTime); NULL: not known.
+    2: "ALTER TABLE visits ADD COLUMN active_ms INTEGER;",
+  ]
 
   static let schema = """
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -75,6 +78,7 @@ final class KanDB {
       opener_visit INTEGER REFERENCES visits(id) ON DELETE SET NULL,
       search       TEXT,
       tab          INTEGER,
+      active_ms    INTEGER,
       source       TEXT NOT NULL,
       source_id    INTEGER,
       UNIQUE (source, source_id)
@@ -246,6 +250,7 @@ final class History {
   private let insertVisit: KanDB.Statement
   private let updateCounts: KanDB.Statement
   private let updateTitle: KanDB.Statement
+  private let addActiveTime: KanDB.Statement
 
   init(db: KanDB) throws {
     self.db = db
@@ -262,6 +267,7 @@ final class History {
         last_visit = MAX(COALESCE(last_visit, 0), ?3) WHERE id = ?1
       """)
     updateTitle = try db.prepare("UPDATE pages SET title = ?2 WHERE url = ?1 AND title <> ?2")
+    addActiveTime = try db.prepare("UPDATE visits SET active_ms = COALESCE(active_ms, 0) + ?2 WHERE id = ?1")
   }
 
   /// Only real pages: not about:, devtools, view-source, data: and the like.
@@ -315,6 +321,50 @@ final class History {
     _ = try? updateTitle.bind([url, title]).run()
   }
 
+  /// The most recent visit to `url`, for a restored tab that shows it again.
+  func latestVisit(url: String) -> Int64? {
+    let sql = "SELECT v.id FROM visits v JOIN pages p ON p.id = v.page_id WHERE p.url = ? ORDER BY v.time DESC LIMIT 1"
+    return (try? db.prepare(sql).bind([url]).rows().first?["id"]) as? Int64
+  }
+
+  /// Add time the person spent looking at a visit (ActiveTime).
+  func addActive(visit: Int64, ms: Int64) {
+    guard ms > 0 else { return }
+    do { try addActiveTime.bind([visit, ms]).run() } catch { NSLog("[kan] history: \(error)") }
+  }
+
+  /// Where time went in `[since, until)`: pages, or sites with `perHost`,
+  /// by time actively looked at, most first. Only visits Kan timed count.
+  func time(since: Int64, until: Int64?, actor: String?, perHost: Bool, limit: Int) throws -> [String: Any] {
+    var conditions = ["v.time >= ?", "v.active_ms > 0"]
+    var values: [Any?] = [since]
+    if let until { conditions.append("v.time < ?"); values.append(until) }
+    History.filter(actor: actor, &conditions, &values)
+    let sql = """
+      SELECT p.url, p.title, SUM(v.active_ms) AS active_ms, COUNT(*) AS visits
+      FROM visits v JOIN pages p ON p.id = v.page_id
+      WHERE \(conditions.joined(separator: " AND "))
+      GROUP BY p.id ORDER BY active_ms DESC
+      """
+    let pages = try db.prepare(sql).bind(values).rows()
+    let total = pages.reduce(Int64(0)) { $0 + ($1["active_ms"] as? Int64 ?? 0) }
+    var items = pages
+    if perHost {
+      var sites: [String: (ms: Int64, visits: Int64)] = [:]
+      for page in pages {
+        let url = page["url"] as? String ?? ""
+        let host = URL(string: url).flatMap { $0.scheme == "file" ? "file" : $0.host } ?? url
+        sites[host, default: (0, 0)].ms += page["active_ms"] as? Int64 ?? 0
+        sites[host, default: (0, 0)].visits += page["visits"] as? Int64 ?? 0
+      }
+      items = sites.sorted { $0.value.ms > $1.value.ms }
+        .map { ["host": $0.key, "active_ms": $0.value.ms, "visits": $0.value.visits] }
+    }
+    var result: [String: Any] = ["since": since, "total_ms": total, "items": Array(items.prefix(limit))]
+    if let until { result["until"] = until }
+    return result
+  }
+
   /// Visits, newest first. `query` matches title or URL (any language; 1–2
   /// characters fall back to a substring scan). Filters by actor, how and
   /// time range when given.
@@ -336,7 +386,7 @@ final class History {
     if let since { conditions.append("v.time >= ?"); values.append(since) }
     if let until { conditions.append("v.time < ?"); values.append(until) }
     let sql = """
-      SELECT v.id, v.time, p.url, p.title, v.actor, v.how, v.search, v.source, v.from_visit, v.tab
+      SELECT v.id, v.time, p.url, p.title, v.actor, v.how, v.search, v.source, v.from_visit, v.tab, v.active_ms
       FROM visits v JOIN pages p ON p.id = v.page_id
       \(conditions.isEmpty ? "" : "WHERE " + conditions.joined(separator: " AND "))
       ORDER BY v.time DESC LIMIT ?

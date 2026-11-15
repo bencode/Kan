@@ -150,6 +150,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   }
   private let crashedView = CrashedView()
   private let unresponsiveBar = UnresponsiveBar()
+  /// Time the person looks at each visit (see ActiveTime).
+  private(set) lazy var activeTime = ActiveTime(window: self)
 
   init() {
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
@@ -167,6 +169,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     buildLayout(in: window.contentView!)
     if window.frame.origin == .zero { window.center() }
     alignTrafficLights()
+    _ = activeTime  // starts watching the app, window, screen and input
   }
 
   required init?(coder: NSCoder) { fatalError() }
@@ -462,6 +465,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     updatePageStatus()
     updateDevTools()
     if shown !== previous { sendPluginEvent("tab.activated", ["tab": shown.id]) }
+    activeTime.update()
     let tab = tabs[index]
     if tab.browser.url == "about:blank" || tab.browser.url.isEmpty {
       address.focus()
@@ -489,6 +493,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   }
 
   func closeAll() {
+    activeTime.stop()
     sidePanel.close()
     for tab in tabs {
       tab.devtools?.close()
@@ -843,6 +848,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     tryNext()
   }
 
+  /// JavaScript: whether the page plays audible media.
+  static let playingMedia = "[...document.querySelectorAll('video, audio')]"
+    + ".some(m => !m.paused && !m.ended && !m.muted && m.volume > 0)"
+
   /// Chrome keeps a tab loaded when discarding would lose something: media
   /// playing, a call (camera or microphone), or a form being filled in. A
   /// page that cannot answer in time is kept too.
@@ -850,8 +859,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     guard !tab.browser.capturingMedia else { return done(false) }
     let check = """
       (() => {
-        const playing = [...document.querySelectorAll('video, audio')]
-          .some(m => !m.paused && !m.ended && !m.muted && m.volume > 0);
+        const playing = \(Self.playingMedia);
         const edited = [...document.querySelectorAll('input, textarea, select')].some(e =>
           e.type === 'checkbox' || e.type === 'radio' ? e.checked !== e.defaultChecked
             : e.tagName === 'SELECT' ? [...e.options].some(o => o.selected !== o.defaultSelected)
@@ -904,9 +912,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     }
     // A restored tab (relaunch, Reopen Closed Tab) shows a page already
     // visited; as in Chrome, that is not a new visit.
+    // Its time and the links followed from it go to the page's latest visit.
     if intent?.how == .restore {
+      tab.visit = history?.latestVisit(url: url)
       tab.visitURL = url
       tab.visitTime = Date()
+      activeTime.update()
       return
     }
     let how: History.How
@@ -926,6 +937,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     tab.visitURL = url
     tab.visitTitle = ""
     tab.visitTime = Date()
+    activeTime.update()
   }
 
   func browserDidChangePageState(_ browser: KanBrowser) {
@@ -1227,7 +1239,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     syncFrontendDockSide()
   }
 
-  private static func jsonString(_ text: String) -> String {
+  static func jsonString(_ text: String) -> String {
     let data = try? JSONSerialization.data(withJSONObject: [text], options: [])
     return data.flatMap { String(data: $0, encoding: .utf8) }.map { String($0.dropFirst().dropLast()) } ?? "\"\""
   }
