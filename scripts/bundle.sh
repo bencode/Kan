@@ -31,6 +31,12 @@ ditto "vendor/cef/Release/Chromium Embedded Framework.framework" \
 build_web() {
   (cd "$1" && npm ci --silent --no-audit --no-fund && npm run --silent build >/dev/null)
 }
+# The plugin client is generated from the command table: refresh its copy
+# (through a temporary file, so a failure leaves the old one).
+"$BIN/kan" help --json \
+  | node -e 'process.stdout.write(JSON.stringify(JSON.parse(require("fs").readFileSync(0, "utf8")), null, 2) + "\n")' \
+  > packages/kan-plugin/commands.json.new
+mv packages/kan-plugin/commands.json.new packages/kan-plugin/commands.json
 for package in packages/*/; do
   if [[ -f "$package/package.json" ]]; then build_web "$package"; fi
 done

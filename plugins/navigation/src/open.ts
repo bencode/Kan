@@ -1,4 +1,4 @@
-import { kan } from "./kan";
+import { kan } from "./client";
 import type { Page } from "./model";
 
 /**
@@ -11,11 +11,11 @@ export async function openPage(page: Page, activeTab: number | null, event: Mous
   const background = event.metaKey || event.button === 1;
   for (const tab of page.tabs) {
     try {
-      await kan.showTab(tab);
+      await kan.tab.show({ tab });
       return;
     } catch {
       // Closed meanwhile: try the next, or open the page.
     }
   }
-  await kan.openTab(page.url, background);
+  await kan.tab.open({ url: page.url, background });
 }

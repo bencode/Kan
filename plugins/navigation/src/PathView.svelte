@@ -3,7 +3,8 @@
   // page as a tree, each page under the page whose link (or new tab, ↗) first
   // led to it.
   import { tick } from "svelte";
-  import { kan, type Graph, type Tab } from "./kan";
+  import type { Graph, Tab } from "@kan/plugin";
+  import { kan } from "./client";
   import { clock, duration, forest, pathRows } from "./model";
   import { openPage } from "./open";
   import PageIcon from "./PageIcon.svelte";
@@ -28,7 +29,7 @@
     const id = ++latest;
     if (!tab || !/^(https?|file):/.test(tab.url)) return show(id, null, "Open a page to see how you got here.");
     try {
-      show(id, await kan.graph({ tab: tab.id }), "");
+      show(id, await kan.history.graph({ tab: tab.id }), "");
     } catch (e) {
       const text = e instanceof Error ? e.message : String(e);
       show(id, null, text.startsWith("not in history") ? "This page is not in today's history yet." : text);

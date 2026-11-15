@@ -2,7 +2,8 @@
   // Two views of where you have been, beside the page: Path (how you got to
   // the page you are on) and Time (where today's time went). Both follow the
   // tab the person sees.
-  import { kan, type Tab } from "./kan";
+  import type { Tab } from "@kan/plugin";
+  import { kan } from "./client";
   import PathView from "./PathView.svelte";
   import TimeView from "./TimeView.svelte";
 
@@ -44,7 +45,7 @@
 
   async function refresh() {
     try {
-      tab = (await kan.tabs()).find(t => t.active) ?? null;
+      tab = (await kan.tab.list()).find(t => t.active) ?? null;
       error = "";
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);

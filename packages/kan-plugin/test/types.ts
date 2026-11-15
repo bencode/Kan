@@ -1,0 +1,44 @@
+// Type checks for the generated client (tsc only, never run). Correct calls
+// must compile; each @ts-expect-error line must fail to compile.
+
+import { createClient, type Graph, type Tab, type Transport } from "../src/index.js";
+
+const transport: Transport = { call: async () => null };
+const kan = createClient({ transport });
+
+export async function correct() {
+  const tabs: Tab[] = await kan.tab.list();
+  const graph: Graph = await kan.history.graph({ tab: tabs[0].id, depth: 2 });
+  await kan.tab.open({ url: "https://example.com", background: true });
+  await kan.tab.open();
+  await kan.group.add({ group: 2, tabs: [5, 6] });
+  await kan.history.time({ per: "host", limit: 5 });
+  await kan.window.tabsVertical();
+  const info = await kan.app.info();
+  const open: boolean = info.panelOpen;
+  const any: unknown = await kan.page.eval({ expression: "document.title" });
+  const viaCall: Tab[] = await kan.call("tab.list");
+  const off = kan.on("tab.updated", e => { const url: string | undefined = e.url; void url; });
+  off();
+  return { graph, open, any, viaCall };
+}
+
+export async function wrong() {
+  // @ts-expect-error unknown parameter name
+  await kan.tab.open({ address: "https://example.com" });
+  // @ts-expect-error wrong parameter type
+  await kan.group.add({ group: "2" });
+  // @ts-expect-error missing required parameter
+  await kan.page.eval({});
+  // @ts-expect-error a required parameter means params are required
+  await kan.page.eval();
+  // @ts-expect-error unknown command
+  await kan.tab.explode();
+  // @ts-expect-error unknown method name
+  await kan.call("tab.explode");
+  // @ts-expect-error result is typed
+  const n: number = await kan.tab.list();
+  // @ts-expect-error unknown event
+  kan.on("tab.exploded", () => {});
+  return n;
+}

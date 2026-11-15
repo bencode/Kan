@@ -1,7 +1,7 @@
 // The page graph as a forest: each page under the page that first led to it.
 // Both views draw from this.
 
-import type { Graph, GraphEdge, GraphNode } from "./kan";
+import type { Graph, GraphEdge, GraphNode } from "@kan/plugin";
 
 export interface Page extends GraphNode {
   /** Site shown under the title ("file" for local files). */

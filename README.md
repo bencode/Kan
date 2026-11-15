@@ -15,6 +15,7 @@ Status: early prototype. Not ready for daily use.
 | `Sources/KanHelper` | CEF sub-process executable (GPU, renderer, plugin, alerts helpers) |
 | `Sources/KanRPC` | Socket path and wire format shared by the app and the CLI |
 | `Sources/KanCLI` | `kan` command-line client |
+| `packages/kan-plugin` | `@kan/plugin`: the typed client plugins use, generated from the command table |
 | `plugins` | Plugins that come with Kan, built and copied into the app bundle |
 | `scripts/cef.sh` | Fetches the pinned CEF binary distribution and builds `libcef_dll_wrapper` |
 | `scripts/bundle.sh` | Builds everything and assembles `build/Kan.app` |
@@ -101,11 +102,23 @@ Plugins are pages that run Kan commands. A plugin is a folder of static files (a
 
 Open it at `kan://<id>/`; there `await kan.call("tab.list")` runs any command in the table, with the same validation and errors as the CLI, and pages it opens are recorded as `plugin:<id>`, or as the person's when the call follows their click or key press in the plugin page (within Chromium's few seconds of user activation, as for popups).
 
+Plugins written in TypeScript use `@kan/plugin` (`packages/kan-plugin`), a typed client generated from the command table and named as in the CLI: `kan tab open` is `kan.tab.open({ url })`, `kan history graph` is `kan.history.graph({ tab })`, with parameter and result types:
+
+```ts
+import { createClient } from "@kan/plugin";
+
+const kan = createClient();                      // in a plugin page: the bridge Kan injects
+const tabs = await kan.tab.list();               // Tab[]
+kan.on("tab.updated", e => { if (e.url) refresh(); });
+```
+
+The same client runs from Node over Kan's socket (`createClient({ transport: socketTransport() })` from `@kan/plugin/node`), for agents' scripts and tests. With Vite, build with `base: "./"` and develop with `vite build --watch` into the plugin folder: Vite's dev server serves pages from `localhost`, and only `kan://` pages get the bridge.
+
 Each plugin is its own origin; web pages cannot open plugin pages, embed them or load their files, and only a plugin page's main frame gets `kan`.
 
 A plugin can also live in the side panel, right of the page as in Chrome: add `"side_panel": {"default_path": "panel.html"}` to its manifest, then use the toolbar's side panel button, View > Show Side Panel or `kan panel open <id>`. The panel belongs to the window and stays while tabs change; `kan.on("tab.activated", e => …)` and `kan.on("tab.updated", e => …)` (Chrome's tabs events, with only the fields that changed) let it follow the current page, and its commands act on the tab the user sees. Links out of the panel open in a new tab.
 
-Kan comes with one, Navigation (`plugins/navigation`, Svelte and TypeScript, built by `bundle.sh` with `npm run build`): Path shows how you got to the page you are on, as a tree of today's pages, each under the page whose link or new tab led to it, back to where the trail began even on an earlier day, with branches away from the current page folded and sign-in or redirect pages dimmed; Time shows where today's time went, by site and as a timeline of pages with how long each was looked at. Click a page to switch to its tab or open it again.
+Kan comes with one, Navigation (`plugins/navigation`, Svelte and TypeScript on `@kan/plugin`, built by `bundle.sh` with `npm run build`): Path shows how you got to the page you are on, as a tree of today's pages, each under the page whose link or new tab led to it, back to where the trail began even on an earlier day, with branches away from the current page folded and sign-in or redirect pages dimmed; Time shows where today's time went, by site and as a timeline of pages with how long each was looked at. Click a page to switch to its tab or open it again.
 
 Every installed plugin is on until it is listed in `config.json`'s `plugins.disabled` (`{"plugins": {"disabled": ["navigation"]}}`); a disabled plugin's pages do not load, one already open gets no events and its `kan.call` fails, and it leaves the side panel's menu. The side panel opens with the plugin named (`kan panel open <id>` or its menu), else the one used last, else `side_panel` from `config.json` (Kan's default is its own Navigation). With none of them, showing the panel (the toolbar button, View > Show Side Panel, `kan panel toggle`) opens it empty for you to pick, and `kan panel open` says which there are: Kan does not pick one for you.
 

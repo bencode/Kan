@@ -3,7 +3,8 @@
   // it, then today's pages in time order with how long each was looked at.
   // Lanes on the left join each page to the page that led to it, so trails
   // that interleave stay apart. Brief pages fold into one row.
-  import { kan, type Graph, type Tab, type TimeReport } from "./kan";
+  import type { Graph, Tab, TimeReport } from "@kan/plugin";
+  import { kan } from "./client";
   import { clock, duration, forest, type Page } from "./model";
   import { openPage } from "./open";
   import PageIcon from "./PageIcon.svelte";
@@ -40,7 +41,7 @@
   async function load() {
     const id = ++latest;
     try {
-      const [g, s] = await Promise.all([kan.graph({}), kan.time({ per: "host", limit: 5 })]);
+      const [g, s] = await Promise.all([kan.history.graph(), kan.history.time({ per: "host", limit: 5 })]);
       if (id !== latest) return;
       message = "";
       const key = JSON.stringify([g, s]);

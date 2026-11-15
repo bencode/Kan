@@ -1,0 +1,997 @@
+[
+  {
+    "title": "About Kan",
+    "name": "app.info",
+    "summary": "version, CDP port, default browser, library (the folder for files worth keeping)",
+    "params": []
+  },
+  {
+    "title": "Settings",
+    "summary": "the settings file (path, values, any error); edit it to change settings",
+    "params": [],
+    "name": "app.config"
+  },
+  {
+    "name": "app.plugins",
+    "params": [],
+    "title": "Plugins",
+    "summary": "plugins: folders with index.html and manifest.json ({name, version, description?, icon?}) in `directory`, shown at kan://<folder name>/; their pages can run any command with kan.call(method, params)"
+  },
+  {
+    "name": "app.commands",
+    "summary": "this table: every command with its parameters",
+    "params": [],
+    "title": "All Commands"
+  },
+  {
+    "name": "app.key",
+    "title": "Press Keys",
+    "summary": "press a shortcut in Kan as a keyboard would",
+    "params": [
+      {
+        "positional": true,
+        "required": true,
+        "name": "keys",
+        "summary": "e.g. cmd+t, cmd+shift+t, cmd+opt+i",
+        "type": "string"
+      }
+    ]
+  },
+  {
+    "summary": "ask macOS to make Kan the default browser (the user confirms)",
+    "title": "Make Kan the Default Browser",
+    "name": "app.default-browser",
+    "params": []
+  },
+  {
+    "params": [],
+    "title": "List Tabs",
+    "summary": "all tabs: id, url, title, state, active",
+    "name": "tab.list"
+  },
+  {
+    "name": "tab.open",
+    "params": [
+      {
+        "summary": "address, file path or search words",
+        "name": "url",
+        "positional": true,
+        "type": "string",
+        "required": false
+      },
+      {
+        "summary": "do not show it",
+        "positional": false,
+        "type": "bool",
+        "name": "background",
+        "required": false
+      },
+      {
+        "summary": "open it in this group",
+        "type": "int",
+        "required": false,
+        "name": "group",
+        "positional": false
+      }
+    ],
+    "alias": "open",
+    "title": "New Tab",
+    "summary": "open a tab next to the visible one; without url, a blank tab for typing"
+  },
+  {
+    "summary": "show a tab to the user",
+    "name": "tab.show",
+    "title": "Show Tab",
+    "params": [
+      {
+        "name": "tab",
+        "type": "int",
+        "positional": true,
+        "required": true,
+        "summary": "tab id"
+      }
+    ],
+    "alias": "show"
+  },
+  {
+    "name": "tab.close",
+    "summary": "close a tab",
+    "title": "Close Tab",
+    "params": [
+      {
+        "required": false,
+        "name": "tab",
+        "positional": true,
+        "summary": "tab id (default: visible)",
+        "type": "int"
+      }
+    ]
+  },
+  {
+    "title": "Reopen Closed Tab",
+    "params": [],
+    "name": "tab.reopen",
+    "summary": "reopen the most recently closed tab"
+  },
+  {
+    "summary": "show the tab to the right",
+    "title": "Select Next Tab",
+    "params": [],
+    "name": "tab.next"
+  },
+  {
+    "name": "tab.previous",
+    "title": "Select Previous Tab",
+    "summary": "show the tab to the left",
+    "params": []
+  },
+  {
+    "summary": "show the tab at a position (9 = last), as Cmd+1…9",
+    "title": "Select Tab",
+    "params": [
+      {
+        "required": true,
+        "type": "int",
+        "positional": true,
+        "summary": "1-based position",
+        "name": "index"
+      }
+    ],
+    "name": "tab.select"
+  },
+  {
+    "params": [
+      {
+        "name": "tab",
+        "required": true,
+        "positional": true,
+        "summary": "tab id",
+        "type": "int"
+      },
+      {
+        "required": true,
+        "name": "index",
+        "positional": true,
+        "type": "int",
+        "summary": "new position"
+      },
+      {
+        "type": "int",
+        "name": "group",
+        "positional": false,
+        "required": false,
+        "summary": "put it in this group"
+      },
+      {
+        "summary": "keep it out of groups",
+        "name": "ungroup",
+        "required": false,
+        "positional": false,
+        "type": "bool"
+      }
+    ],
+    "summary": "move a tab to a position (0-based, among the other tabs); between two tabs of a group it joins the group, as in Chrome, unless --group or --ungroup says otherwise",
+    "title": "Move Tab",
+    "name": "tab.move"
+  },
+  {
+    "params": [
+      {
+        "positional": true,
+        "required": false,
+        "summary": "words to match (default: all tabs)",
+        "name": "query",
+        "type": "string"
+      }
+    ],
+    "title": "Search Tabs…",
+    "name": "tab.search",
+    "summary": "find open tabs by title or address; the person gets Chrome's search popover"
+  },
+  {
+    "name": "tab.discard",
+    "summary": "free a background tab's renderer; it reloads when shown or used. Without tab: what memory pressure does, the least recently used tab not playing media, in a call or holding form input (null if none)",
+    "title": "Discard Tab",
+    "params": [
+      {
+        "required": false,
+        "summary": "tab id",
+        "name": "tab",
+        "positional": true,
+        "type": "int"
+      }
+    ]
+  },
+  {
+    "title": "Go To",
+    "params": [
+      {
+        "name": "url",
+        "positional": true,
+        "required": true,
+        "summary": "where to go",
+        "type": "string"
+      },
+      {
+        "summary": "tab id (default: the tab the user sees)",
+        "positional": false,
+        "type": "int",
+        "name": "tab",
+        "required": false
+      }
+    ],
+    "name": "page.goto",
+    "summary": "navigate to an address, file path or search words"
+  },
+  {
+    "name": "page.back",
+    "title": "Back",
+    "params": [
+      {
+        "summary": "tab id (default: the tab the user sees)",
+        "name": "tab",
+        "positional": false,
+        "required": false,
+        "type": "int"
+      }
+    ],
+    "summary": "go back"
+  },
+  {
+    "title": "Forward",
+    "name": "page.forward",
+    "summary": "go forward",
+    "params": [
+      {
+        "required": false,
+        "name": "tab",
+        "positional": false,
+        "summary": "tab id (default: the tab the user sees)",
+        "type": "int"
+      }
+    ]
+  },
+  {
+    "summary": "reload; also recovers a crashed tab",
+    "title": "Reload This Page",
+    "params": [
+      {
+        "positional": false,
+        "summary": "bypass the cache (Force Reload)",
+        "type": "bool",
+        "required": false,
+        "name": "hard"
+      },
+      {
+        "required": false,
+        "name": "tab",
+        "positional": false,
+        "summary": "tab id (default: the tab the user sees)",
+        "type": "int"
+      }
+    ],
+    "name": "page.reload"
+  },
+  {
+    "summary": "stop loading",
+    "title": "Stop",
+    "params": [
+      {
+        "positional": false,
+        "summary": "tab id (default: the tab the user sees)",
+        "type": "int",
+        "name": "tab",
+        "required": false
+      }
+    ],
+    "name": "page.stop"
+  },
+  {
+    "params": [
+      {
+        "name": "zoom",
+        "required": true,
+        "summary": "in, out or reset",
+        "positional": true,
+        "type": "choice",
+        "choices": [
+          "in",
+          "out",
+          "reset"
+        ]
+      },
+      {
+        "required": false,
+        "positional": false,
+        "type": "int",
+        "name": "tab",
+        "summary": "tab id (default: the tab the user sees)"
+      }
+    ],
+    "summary": "page zoom, per site as in Chrome",
+    "title": "Zoom",
+    "name": "page.zoom"
+  },
+  {
+    "alias": "text",
+    "name": "page.text",
+    "summary": "url, title and visible text",
+    "params": [
+      {
+        "positional": false,
+        "name": "tab",
+        "required": false,
+        "summary": "tab id (default: the tab the user sees)",
+        "type": "int"
+      }
+    ],
+    "title": "Page Text"
+  },
+  {
+    "summary": "evaluate JavaScript; prints the JSON value (promises awaited)",
+    "name": "page.eval",
+    "title": "Run JavaScript",
+    "params": [
+      {
+        "summary": "JavaScript",
+        "required": true,
+        "positional": true,
+        "name": "expression",
+        "type": "string"
+      },
+      {
+        "positional": false,
+        "type": "int",
+        "summary": "tab id (default: the tab the user sees)",
+        "required": false,
+        "name": "tab"
+      }
+    ]
+  },
+  {
+    "name": "page.shot",
+    "title": "Screenshot Page",
+    "summary": "PNG of the page viewport (works for background tabs)",
+    "params": [
+      {
+        "name": "path",
+        "positional": true,
+        "required": true,
+        "summary": "output file",
+        "type": "string"
+      },
+      {
+        "name": "tab",
+        "summary": "tab id (default: the tab the user sees)",
+        "required": false,
+        "positional": false,
+        "type": "int"
+      }
+    ]
+  },
+  {
+    "title": "Wait",
+    "params": [
+      {
+        "type": "int",
+        "positional": false,
+        "summary": "tab id (default: the tab the user sees)",
+        "required": false,
+        "name": "tab"
+      }
+    ],
+    "summary": "keep waiting for an unresponsive page",
+    "name": "page.wait"
+  },
+  {
+    "summary": "end an unresponsive page (it becomes crashed; reload to recover)",
+    "name": "page.kill",
+    "title": "End Page",
+    "params": [
+      {
+        "positional": false,
+        "summary": "tab id (default: the tab the user sees)",
+        "type": "int",
+        "required": false,
+        "name": "tab"
+      }
+    ]
+  },
+  {
+    "summary": "the page's source in a new tab",
+    "name": "page.source",
+    "params": [
+      {
+        "name": "tab",
+        "positional": false,
+        "type": "int",
+        "required": false,
+        "summary": "tab id (default: the tab the user sees)"
+      }
+    ],
+    "title": "View Source"
+  },
+  {
+    "summary": "open the tab's DevTools",
+    "params": [
+      {
+        "choices": [
+          "right",
+          "bottom",
+          "left",
+          "window"
+        ],
+        "required": false,
+        "summary": "where: right, bottom, left or window",
+        "type": "choice",
+        "positional": true,
+        "name": "side"
+      },
+      {
+        "summary": "tab id (default: the tab the user sees)",
+        "required": false,
+        "type": "int",
+        "name": "tab",
+        "positional": false
+      }
+    ],
+    "title": "Open DevTools",
+    "name": "devtools.open"
+  },
+  {
+    "title": "Close DevTools",
+    "name": "devtools.close",
+    "params": [
+      {
+        "type": "int",
+        "name": "tab",
+        "required": false,
+        "positional": false,
+        "summary": "tab id (default: the tab the user sees)"
+      }
+    ],
+    "summary": "close the tab's DevTools"
+  },
+  {
+    "summary": "open or close the tab's DevTools",
+    "name": "devtools.toggle",
+    "params": [
+      {
+        "name": "tab",
+        "required": false,
+        "positional": false,
+        "type": "int",
+        "summary": "tab id (default: the tab the user sees)"
+      }
+    ],
+    "title": "Developer Tools"
+  },
+  {
+    "name": "devtools.inspect",
+    "summary": "DevTools on Elements with the element picker toggled",
+    "title": "Inspect Elements",
+    "params": [
+      {
+        "summary": "tab id (default: the tab the user sees)",
+        "type": "int",
+        "required": false,
+        "name": "tab",
+        "positional": false
+      }
+    ]
+  },
+  {
+    "params": [
+      {
+        "required": false,
+        "name": "tab",
+        "type": "int",
+        "positional": false,
+        "summary": "tab id (default: the tab the user sees)"
+      }
+    ],
+    "summary": "DevTools on the Console panel",
+    "title": "JavaScript Console",
+    "name": "devtools.console"
+  },
+  {
+    "title": "List Groups",
+    "params": [],
+    "name": "group.list",
+    "summary": "all groups: id, name, color, collapsed, tabs"
+  },
+  {
+    "params": [
+      {
+        "type": "ints",
+        "required": false,
+        "name": "tabs",
+        "positional": true,
+        "summary": "tab ids (default: the visible tab)"
+      },
+      {
+        "name": "name",
+        "required": false,
+        "summary": "group name",
+        "positional": false,
+        "type": "string"
+      },
+      {
+        "choices": [
+          "grey",
+          "blue",
+          "red",
+          "yellow",
+          "green",
+          "pink",
+          "purple",
+          "cyan",
+          "orange"
+        ],
+        "name": "color",
+        "positional": false,
+        "required": false,
+        "summary": "group color",
+        "type": "choice"
+      }
+    ],
+    "title": "Add Tab to New Group",
+    "name": "group.create",
+    "summary": "put tabs in a new group, gathered where the first one is"
+  },
+  {
+    "params": [
+      {
+        "positional": true,
+        "name": "group",
+        "summary": "group id",
+        "type": "int",
+        "required": true
+      },
+      {
+        "summary": "tab ids (default: the visible tab)",
+        "required": false,
+        "type": "ints",
+        "name": "tabs",
+        "positional": true
+      }
+    ],
+    "summary": "move tabs into a group, after its last tab",
+    "title": "Add Tab to Group",
+    "name": "group.add"
+  },
+  {
+    "summary": "take tabs out of their group",
+    "title": "Remove from Group",
+    "name": "group.remove",
+    "params": [
+      {
+        "name": "tabs",
+        "required": false,
+        "positional": true,
+        "summary": "tab ids (default: the visible tab)",
+        "type": "ints"
+      }
+    ]
+  },
+  {
+    "title": "Move Group",
+    "name": "group.move",
+    "summary": "move a whole group; index counts ungrouped tabs and groups, without this one",
+    "params": [
+      {
+        "type": "int",
+        "name": "group",
+        "required": true,
+        "positional": true,
+        "summary": "group id"
+      },
+      {
+        "positional": true,
+        "required": true,
+        "type": "int",
+        "summary": "new position",
+        "name": "index"
+      }
+    ]
+  },
+  {
+    "params": [
+      {
+        "summary": "group id",
+        "name": "group",
+        "required": true,
+        "type": "int",
+        "positional": true
+      },
+      {
+        "name": "name",
+        "required": false,
+        "type": "string",
+        "positional": true,
+        "summary": "new name (empty: none)"
+      }
+    ],
+    "summary": "name a group",
+    "name": "group.rename",
+    "title": "Rename Group"
+  },
+  {
+    "name": "group.color",
+    "params": [
+      {
+        "name": "group",
+        "required": true,
+        "positional": true,
+        "summary": "group id",
+        "type": "int"
+      },
+      {
+        "summary": "a Chrome group color",
+        "name": "color",
+        "type": "choice",
+        "positional": true,
+        "required": true,
+        "choices": [
+          "grey",
+          "blue",
+          "red",
+          "yellow",
+          "green",
+          "pink",
+          "purple",
+          "cyan",
+          "orange"
+        ]
+      }
+    ],
+    "summary": "color a group",
+    "title": "Group Color"
+  },
+  {
+    "params": [
+      {
+        "type": "int",
+        "required": true,
+        "positional": true,
+        "summary": "group id",
+        "name": "group"
+      }
+    ],
+    "title": "Collapse Group",
+    "summary": "fold a group into its name; the visible tab moves out of it",
+    "name": "group.collapse"
+  },
+  {
+    "params": [
+      {
+        "positional": true,
+        "summary": "group id",
+        "type": "int",
+        "required": true,
+        "name": "group"
+      }
+    ],
+    "summary": "show a collapsed group's tabs again",
+    "name": "group.expand",
+    "title": "Expand Group"
+  },
+  {
+    "summary": "dissolve a group; its tabs stay open",
+    "name": "group.ungroup",
+    "params": [
+      {
+        "summary": "group id",
+        "name": "group",
+        "positional": true,
+        "required": true,
+        "type": "int"
+      }
+    ],
+    "title": "Ungroup"
+  },
+  {
+    "title": "Close Group",
+    "params": [
+      {
+        "positional": true,
+        "required": true,
+        "summary": "group id",
+        "type": "int",
+        "name": "group"
+      }
+    ],
+    "summary": "close a group and all its tabs",
+    "name": "group.close"
+  },
+  {
+    "summary": "visits, newest first",
+    "name": "history.search",
+    "title": "Search History",
+    "params": [
+      {
+        "positional": true,
+        "type": "string",
+        "name": "query",
+        "required": false,
+        "summary": "words in the title or address (any language)"
+      },
+      {
+        "type": "string",
+        "summary": "human, agent or agent:<name>",
+        "name": "by",
+        "positional": false,
+        "required": false
+      },
+      {
+        "positional": false,
+        "summary": "typed, link, search, bookmark, form, external, back_forward, agent",
+        "type": "string",
+        "required": false,
+        "name": "how"
+      },
+      {
+        "name": "since",
+        "required": false,
+        "positional": false,
+        "summary": "from this time (Unix ms)",
+        "type": "int"
+      },
+      {
+        "positional": false,
+        "required": false,
+        "name": "until",
+        "type": "int",
+        "summary": "before this time (Unix ms)"
+      },
+      {
+        "name": "limit",
+        "type": "int",
+        "required": false,
+        "positional": false,
+        "summary": "at most this many (default 50)"
+      }
+    ]
+  },
+  {
+    "params": [
+      {
+        "name": "url",
+        "positional": false,
+        "type": "string",
+        "summary": "center on this page",
+        "required": false
+      },
+      {
+        "type": "int",
+        "summary": "center on the page this tab shows",
+        "name": "tab",
+        "required": false,
+        "positional": false
+      },
+      {
+        "type": "int",
+        "summary": "steps from the center, either direction (default 2)",
+        "name": "depth",
+        "required": false,
+        "positional": false
+      },
+      {
+        "type": "int",
+        "positional": false,
+        "name": "since",
+        "required": false,
+        "summary": "from this time (Unix ms; default: start of today)"
+      },
+      {
+        "type": "int",
+        "name": "until",
+        "required": false,
+        "positional": false,
+        "summary": "before this time (Unix ms)"
+      },
+      {
+        "name": "by",
+        "type": "string",
+        "required": false,
+        "summary": "human, agent or agent:<name>",
+        "positional": false
+      }
+    ],
+    "name": "history.graph",
+    "summary": "pages visited and how one led to another (link: same tab, tab: opened in a new tab), around a page or for a time range; searches and back/forward folded away",
+    "title": "History Graph"
+  },
+  {
+    "name": "history.time",
+    "params": [
+      {
+        "type": "int",
+        "summary": "from this time (Unix ms; default: start of today)",
+        "required": false,
+        "name": "since",
+        "positional": false
+      },
+      {
+        "positional": false,
+        "summary": "before this time (Unix ms)",
+        "name": "until",
+        "required": false,
+        "type": "int"
+      },
+      {
+        "summary": "page or host (default page)",
+        "required": false,
+        "name": "per",
+        "type": "string",
+        "positional": false
+      },
+      {
+        "required": false,
+        "name": "by",
+        "type": "string",
+        "summary": "human, agent or agent:<name>",
+        "positional": false
+      },
+      {
+        "type": "int",
+        "positional": false,
+        "name": "limit",
+        "summary": "at most this many (default 20)",
+        "required": false
+      }
+    ],
+    "title": "History Time",
+    "summary": "where time went: pages or sites by time actively looked at (Kan in front, the page visible, the person present), most first"
+  },
+  {
+    "summary": "forget a page and all its visits",
+    "name": "history.delete",
+    "params": [
+      {
+        "positional": true,
+        "required": true,
+        "name": "url",
+        "type": "string",
+        "summary": "the page's address"
+      }
+    ],
+    "title": "Remove from History"
+  },
+  {
+    "summary": "page and visit counts per source",
+    "title": "History Stats",
+    "name": "history.stats",
+    "params": []
+  },
+  {
+    "name": "history.import",
+    "summary": "import a Chrome profile's history; again adds only new visits",
+    "params": [
+      {
+        "summary": "Chrome profile directory (default Default)",
+        "name": "profile",
+        "positional": true,
+        "type": "string",
+        "required": false
+      }
+    ],
+    "title": "Import Chrome History"
+  },
+  {
+    "params": [
+      {
+        "name": "text",
+        "required": true,
+        "summary": "what the person typed",
+        "positional": true,
+        "type": "string"
+      }
+    ],
+    "name": "omnibox.suggest",
+    "summary": "what the address bar suggests for this text, ranked as shown: inline completion and rows (address, search, open tab, command, history); start with > for commands",
+    "title": "Suggest"
+  },
+  {
+    "params": [
+      {
+        "type": "string",
+        "required": true,
+        "positional": true,
+        "name": "path",
+        "summary": "output file"
+      }
+    ],
+    "title": "Screenshot Window",
+    "name": "window.shot",
+    "summary": "PNG of the whole Kan window as the user sees it"
+  },
+  {
+    "params": [],
+    "title": "Open Location…",
+    "name": "window.address",
+    "summary": "put the cursor in the address bar"
+  },
+  {
+    "params": [
+      {
+        "required": false,
+        "name": "on",
+        "positional": false,
+        "summary": "true or false (default: switch)",
+        "type": "bool"
+      }
+    ],
+    "title": "Show Tabs Vertically",
+    "summary": "tabs in a sidebar on the left, or back in the strip",
+    "name": "window.tabs-vertical"
+  },
+  {
+    "params": [
+      {
+        "type": "bool",
+        "required": false,
+        "positional": false,
+        "summary": "true or false (default: switch)",
+        "name": "on"
+      }
+    ],
+    "title": "Collapse Vertical Tabs",
+    "summary": "the tab sidebar as a narrow column of icons, or full width",
+    "name": "window.tabs-collapse"
+  },
+  {
+    "params": [
+      {
+        "name": "plugin",
+        "required": false,
+        "positional": true,
+        "type": "string",
+        "summary": "plugin id, from kan app plugins"
+      }
+    ],
+    "summary": "show a plugin's side panel right of the page (default: the one used last, else side_panel in config.json); it stays while tabs change, and its commands act on the tab the user sees",
+    "title": "Open Side Panel",
+    "name": "panel.open"
+  },
+  {
+    "params": [],
+    "summary": "hide the side panel",
+    "name": "panel.close",
+    "title": "Close Side Panel"
+  },
+  {
+    "title": "Show Side Panel",
+    "name": "panel.toggle",
+    "params": [],
+    "summary": "open or close the side panel"
+  },
+  {
+    "summary": "raw Chrome DevTools Protocol call",
+    "name": "cdp.call",
+    "title": "DevTools Protocol",
+    "params": [
+      {
+        "name": "method",
+        "type": "string",
+        "positional": true,
+        "required": true,
+        "summary": "e.g. Network.getCookies"
+      },
+      {
+        "name": "params",
+        "summary": "JSON object",
+        "type": "json",
+        "required": false,
+        "positional": true
+      },
+      {
+        "name": "tab",
+        "summary": "tab id (default: the tab the user sees)",
+        "positional": false,
+        "type": "int",
+        "required": false
+      }
+    ]
+  }
+]

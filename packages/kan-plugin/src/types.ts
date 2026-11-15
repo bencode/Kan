@@ -1,0 +1,142 @@
+// What common commands return. Times are Unix milliseconds.
+
+export interface Tab {
+  id: number;
+  url: string;
+  title: string;
+  /** The tab the person sees. */
+  active: boolean;
+  /** ok | crashed | unresponsive */
+  state: string;
+  loading: boolean;
+  /** Loaded at least once (tabs restored at launch load when shown). */
+  loaded: boolean;
+  devtools: boolean;
+  zoom: number;
+  group?: number;
+}
+
+export interface Group {
+  id: number;
+  name: string;
+  color: string;
+  collapsed: boolean;
+  /** Tab ids, in order. */
+  tabs: number[];
+}
+
+/** A visit in history.search. */
+export interface Visit {
+  id: number;
+  url: string;
+  title: string;
+  time: number;
+  /** human, agent, agent:<name> or plugin:<id> */
+  actor: string;
+  /** typed, link, search, back_forward, agent, restore, … */
+  how: string;
+  source: string;
+  tab?: number;
+  from_visit?: number;
+  search?: string;
+  /** Time actively looked at, when Kan timed it. */
+  active_ms?: number;
+}
+
+/** A page in history.graph. */
+export interface GraphNode {
+  id: number;
+  url: string;
+  title: string;
+  /** Visits in the range; 0 for a page only on the trail. */
+  visits: number;
+  first?: number;
+  last?: number;
+  by: string[];
+  /** Search terms that started the trail at this page. */
+  searched?: string;
+  active_ms?: number;
+  /** Tabs showing the page now. */
+  tabs: number[];
+}
+
+/** One page leading to another: a link in the same tab, or a new tab. */
+export interface GraphEdge {
+  from: number;
+  to: number;
+  kind: "link" | "tab";
+  first: number;
+  count: number;
+  search?: string;
+}
+
+export interface Graph {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  /** The page the graph is drawn around, when one was given. */
+  center?: number;
+  truncated: boolean;
+  since: number;
+  until: number;
+}
+
+export interface TimeItem {
+  url?: string;
+  title?: string;
+  host?: string;
+  active_ms: number;
+  visits: number;
+}
+
+export interface TimeReport {
+  since: number;
+  until?: number;
+  total_ms: number;
+  items: TimeItem[];
+}
+
+export interface PageText {
+  tab: number;
+  url: string;
+  title: string;
+  text: string;
+}
+
+export interface AppInfo {
+  version: string;
+  cdpPort: number;
+  defaultBrowser: boolean;
+  library: string;
+  tabsVertical: boolean;
+  tabsCollapsed: boolean;
+  /** The plugin in the side panel. */
+  panel: string | null;
+  panelOpen: boolean;
+  /** What the person looks at: {tab, visit}, or why nothing (inactive, hidden, locked, idle, no page). */
+  attention: { tab: number; visit: number } | string;
+}
+
+export interface PluginInfo {
+  id: string;
+  path: string;
+  builtin: boolean;
+  enabled: boolean;
+  name?: string;
+  version?: string;
+  description?: string;
+  icon?: string;
+  sidePanel?: string;
+  /** Why it does not load. */
+  error?: string;
+}
+
+/** panel.open and panel.close: the plugin in the side panel. */
+export interface PanelState {
+  panel: string | null;
+}
+
+/** panel.toggle: also whether the panel is shown (with a plugin, or asking for one). */
+export interface PanelToggled {
+  panel: string | null;
+  panelOpen: boolean;
+}
