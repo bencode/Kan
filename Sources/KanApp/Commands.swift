@@ -426,10 +426,12 @@ final class Commands {
       let history = try self.history()
       let per = call.string("per") ?? "page"
       guard ["page", "host"].contains(per) else { throw RPCError("--per is page or host, not \"\(per)\"") }
+      let limit = call.int("limit") ?? 20
+      guard limit > 0 else { throw RPCError("--limit must be at least 1") }
       let today = Int64(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970 * 1000)
       call.reply(.success(try history.time(since: call.int("since").map(Int64.init) ?? today,
                                            until: call.int("until").map(Int64.init), actor: call.string("by"),
-                                           perHost: per == "host", limit: call.int("limit") ?? 20)))
+                                           perHost: per == "host", limit: limit)))
     }
     on("history.delete") { [unowned self] call in
       let history = try self.history()

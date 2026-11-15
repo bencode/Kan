@@ -24,6 +24,8 @@ final class Tab {
   var visitURL: String?
   var visitTitle = ""
   var visitTime = Date.distantPast
+  /// When `visit` started (Unix ms).
+  var visitStart: Int64 = 0
   /// For a tab opened from another tab: the opener's visit at that moment.
   var openerVisit: Int64?
   /// The tab whose page opened this one (a link opened in a new tab).
@@ -848,6 +850,21 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     tryNext()
   }
 
+  /// A visit belongs to the day it started. Looking again on a later day at
+  /// a page a tab kept (left open overnight, restored at launch) starts a
+  /// visit of today that continues the old one, so today's time and paths
+  /// include it. Returns whether the tab's visit changed.
+  func renewVisitIfFromEarlierDay(_ tab: Tab) -> Bool {
+    guard let old = tab.visit, let url = tab.visitURL else { return false }
+    let today = Int64(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970 * 1000)
+    guard tab.visitStart < today,
+          let visit = history?.record(url: url, how: .restore, actor: "human", fromVisit: old, openerVisit: nil,
+                                      tab: tab.id) else { return false }
+    tab.visit = visit
+    tab.visitStart = Int64(Date().timeIntervalSince1970 * 1000)
+    return true
+  }
+
   /// JavaScript: whether the page plays audible media.
   static let playingMedia = "[...document.querySelectorAll('video, audio')]"
     + ".some(m => !m.paused && !m.ended && !m.muted && m.volume > 0)"
@@ -902,7 +919,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     tab.intent = nil
     let core = transition & 0xFF
     let backForward = transition & 0x0100_0000 != 0
-    guard History.isRecorded(url), core != 8, core != 3, core != 4,
+    // A page history does not keep (about:, kan://, view-source…): the tab
+    // shows no visit, so no time is counted and no link starts here.
+    guard History.isRecorded(url) else {
+      tab.visit = nil
+      tab.visitURL = nil
+      activeTime.update()
+      return
+    }
+    guard core != 8, core != 3, core != 4,
           intent != nil || backForward || url != tab.visitURL else { return }
     // A page rewriting its own address right after loading (tracking
     // parameters, history.replaceState) is the same visit.
@@ -914,7 +939,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     // visited; as in Chrome, that is not a new visit.
     // Its time and the links followed from it go to the page's latest visit.
     if intent?.how == .restore {
-      tab.visit = history?.latestVisit(url: url)
+      let latest = history?.latestVisit(url: url)
+      tab.visit = latest?.id
+      tab.visitStart = latest?.time ?? 0
       tab.visitURL = url
       tab.visitTime = Date()
       activeTime.update()
@@ -934,6 +961,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
                                 actor: intent?.actor ?? "human", fromVisit: fromPage ? tab.visit : nil,
                                 openerVisit: tab.visit == nil ? tab.openerVisit : nil, tab: tab.id)
     tab.visit = visit
+    tab.visitStart = Int64(Date().timeIntervalSince1970 * 1000)
     tab.visitURL = url
     tab.visitTitle = ""
     tab.visitTime = Date()

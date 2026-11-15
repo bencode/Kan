@@ -28,6 +28,9 @@ final class ActiveTime {
   /// Whether the visible tab was playing media when last asked (asked only
   /// while input is idle).
   private var playing: (tab: Int, yes: Bool)?
+  /// When an idle person was last seen present through media or a call, so
+  /// their time counts up to then when it stops.
+  private var mediaSeen: (tab: Int, at: Date)?
   private var timer: Timer?
   private var observers: [(NotificationCenter, NSObjectProtocol)] = []
 
@@ -113,12 +116,26 @@ final class ActiveTime {
   func update() {
     let now = Date()
     let idle = Self.idleSeconds()
-    if idle > Self.grace / 2, let tab = window.activeTab, tab.browser.pageState != .crashed {
+    let result = looking(idle: idle)
+    // Ask about media only when it decides: Kan in front with a page, and
+    // input idle long enough that the grace period may run out.
+    let deciding: Bool
+    switch result {
+    case .success, .failure(.idle): deciding = true
+    default: deciding = false
+    }
+    if idle > Self.grace / 2, deciding, let tab = window.activeTab {
       askPlaying(tab)
     } else if idle <= Self.grace / 2 {
       playing = nil
+      mediaSeen = nil
     }
-    let target = try? looking(idle: idle).get()
+    var target = try? result.get()
+    if let t = target, idle > Self.grace { mediaSeen = (t.tab, now) }
+    // A visit kept from an earlier day: today's time goes to a visit of today.
+    if target != nil, let tab = window.activeTab, window.renewVisitIfFromEarlierDay(tab), let visit = tab.visit {
+      target = (visit, tab.id)
+    }
     if let current = counting {
       guard target?.visit != current.visit || now.timeIntervalSince(current.since) >= Self.flushInterval else { return }
       credit(current, now: now, idle: idle)
@@ -133,11 +150,13 @@ final class ActiveTime {
     timer?.invalidate()
   }
 
-  /// Add the time since `current.since`; an idle person (with no media
-  /// playing) stopped looking a grace period after their last input.
+  /// Add the time since `current.since`. An idle person stopped looking a
+  /// grace period after their last input, or when media was last seen
+  /// playing in that tab, whichever is later.
   private func credit(_ current: (visit: Int64, tab: Int, since: Date), now: Date, idle: TimeInterval) {
-    let away = idle > Self.grace && playing?.yes != true && window.activeTab?.browser.capturingMedia != true
-    let end = away ? min(now, now.addingTimeInterval(Self.grace - idle)) : now
+    var end = idle > Self.grace ? now.addingTimeInterval(Self.grace - idle) : now
+    if let seen = mediaSeen, seen.tab == current.tab { end = max(end, seen.at) }
+    end = min(end, now)
     window.history?.addActive(visit: current.visit, ms: Int64(max(0, end.timeIntervalSince(current.since)) * 1000))
   }
 

@@ -21,6 +21,8 @@
   /** Folds the person opened, by their first page. */
   let unfolded = $state(new Set<number>());
   let shown = "";
+  /** Bumped per load, so a slow answer never replaces a newer one. */
+  let latest = 0;
 
   $effect(() => {
     void changes;
@@ -36,8 +38,10 @@
   });
 
   async function load() {
+    const id = ++latest;
     try {
       const [g, s] = await Promise.all([kan.graph({}), kan.time({ per: "host", limit: 5 })]);
+      if (id !== latest) return;
       message = "";
       const key = JSON.stringify([g, s]);
       if (key === shown) return;
@@ -45,7 +49,7 @@
       graph = g;
       sites = s;
     } catch (e) {
-      message = e instanceof Error ? e.message : String(e);
+      if (id === latest) message = e instanceof Error ? e.message : String(e);
     }
   }
 
@@ -87,10 +91,12 @@
     rows.forEach((r, i) => {
       for (const p of r.type === "page" ? [r.page] : r.pages) rowOf.set(p.id, i);
     });
-    const shownParent = (id: number) => {
+    // The nearest ancestor shown above the page. One shown below it (a page
+    // first opened directly, and later reached by a link) draws no edge.
+    const shownParent = (id: number, row: number) => {
       for (let p = parent.get(id); p; p = parent.get(p.id)) {
         const i = rowOf.get(p.id);
-        if (i !== undefined) return { row: i, tabEdge: parent.get(id)?.edge.kind === "tab" };
+        if (i !== undefined) return i < row ? { row: i, tabEdge: parent.get(id)?.edge.kind === "tab" } : undefined;
       }
       return undefined;
     };
@@ -99,7 +105,7 @@
     const busy: number[] = []; // last row each lane is used to
     rows.forEach((r, i) => {
       const lead = r.type === "page" ? r.page : r.pages[0];
-      const from = r.type === "page" ? shownParent(lead.id) : undefined;
+      const from = r.type === "page" ? shownParent(lead.id, i) : undefined;
       let lane = -1;
       if (from && tip[laneOf.get(from.row)!] === from.row) lane = laneOf.get(from.row)!;
       else {

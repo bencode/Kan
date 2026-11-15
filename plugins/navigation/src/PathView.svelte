@@ -14,6 +14,8 @@
   let message = $state("");
   let list: HTMLElement | undefined = $state();
   let shown = "";
+  /** Bumped per load, so a slow answer never replaces a newer one. */
+  let latest = 0;
 
   $effect(() => {
     void changes;
@@ -21,16 +23,18 @@
   });
 
   async function load(tab: Tab | null) {
-    if (!tab || !/^(https?|file):/.test(tab.url)) return show(null, "Open a page to see how you got here.");
+    const id = ++latest;
+    if (!tab || !/^(https?|file):/.test(tab.url)) return show(id, null, "Open a page to see how you got here.");
     try {
-      show(await kan.graph({ tab: tab.id }), "");
+      show(id, await kan.graph({ tab: tab.id }), "");
     } catch (e) {
       const text = e instanceof Error ? e.message : String(e);
-      show(null, text.startsWith("not in history") ? "This page is not in today's history yet." : text);
+      show(id, null, text.startsWith("not in history") ? "This page is not in today's history yet." : text);
     }
   }
 
-  async function show(next: Graph | null, text: string) {
+  async function show(id: number, next: Graph | null, text: string) {
+    if (id !== latest) return;
     message = text;
     const key = JSON.stringify(next);
     if (key === shown) return;
@@ -64,7 +68,7 @@
       for (const e of page.out) {
         const to = pages.get(e.to);
         if (!to || e.to === page.id || parent.get(e.to)?.id === page.id || ancestors.has(e.to)) continue;
-        rows.push({ type: "also", page: to, depth: page.depth + 1, tabEdge: e.kind === "tab", key: `${page.id}>${to.id}` });
+        rows.push({ type: "also", page: to, depth: page.depth + 1, tabEdge: e.kind === "tab", key: `${page.id}>${to.id}:${e.kind}` });
       }
     }
     return rows;

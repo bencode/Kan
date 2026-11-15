@@ -31,8 +31,10 @@ final class KanDB {
   /// A new database gets `schema`, the latest; one made by an older Kan runs
   /// each migration after its version, in order. All in one transaction.
   private func migrate() throws {
-    // No meta table yet means a new database (version 0).
-    let version = (try? scalar("SELECT value FROM meta WHERE key = 'schema'")).flatMap { $0 }.flatMap { Int($0) } ?? 0
+    // No meta table yet means a new database (version 0); any other error
+    // stops here rather than treating an old database as new.
+    let hasMeta = try scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'meta'") != "0"
+    let version = hasMeta ? try scalar("SELECT value FROM meta WHERE key = 'schema'").flatMap { Int($0) } ?? 0 : 0
     guard version < KanDB.schemaVersion else { return }
     try transaction {
       if version == 0 {
@@ -321,10 +323,16 @@ final class History {
     _ = try? updateTitle.bind([url, title]).run()
   }
 
-  /// The most recent visit to `url`, for a restored tab that shows it again.
-  func latestVisit(url: String) -> Int64? {
-    let sql = "SELECT v.id FROM visits v JOIN pages p ON p.id = v.page_id WHERE p.url = ? ORDER BY v.time DESC LIMIT 1"
-    return (try? db.prepare(sql).bind([url]).rows().first?["id"]) as? Int64
+  /// The most recent visit to `url` and when it was, for a restored tab
+  /// that shows the page again.
+  func latestVisit(url: String) -> (id: Int64, time: Int64)? {
+    let sql = """
+      SELECT v.id, v.time FROM visits v JOIN pages p ON p.id = v.page_id
+      WHERE p.url = ? ORDER BY v.time DESC LIMIT 1
+      """
+    guard let row = try? db.prepare(sql).bind([url]).rows().first,
+          let id = row["id"] as? Int64, let time = row["time"] as? Int64 else { return nil }
+    return (id, time)
   }
 
   /// Add time the person spent looking at a visit (ActiveTime).
