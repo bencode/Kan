@@ -48,3 +48,37 @@ Pages it opens are recorded as `agent:<name>` with `$KAN_AGENT` (or `socketTrans
 npm install
 npm run build    # generate, compile to dist/ (ES modules + .d.ts), check types
 ```
+
+## A background
+
+A plugin's background is the default export of an ES module its manifest names (`"background": {"script": "background.js", "events": [...]}`). Kan calls it once per event, in a fresh environment each time:
+
+```ts
+import type { Background } from "@kan/plugin";
+
+export default (async (event, kan) => {
+  if (event.type !== "tab.updated" || !event.changed.title || event.tab.group !== undefined) return;
+  const groups = await kan.group.list();
+  const match = groups.find(g => event.tab.title.includes(g.name));
+  if (match) await kan.group.add({ group: match.id, tabs: [event.tab.id] });
+}) satisfies Background;
+```
+
+Events: `tab.created` `{tab, opener?}`, `tab.updated` `{tab, changed: {url?, title?}}`, `tab.grouped` `{tab, from?, to?, by}`, each with `type` and `time`. `import type` leaves nothing behind at run time; `kan` is passed in.
+
+It is a function, so a test calls it with a made-up event and a fake `kan` that implements only what it uses:
+
+```ts
+import type { Client } from "@kan/plugin";
+import background from "../src/background.js";
+
+const added: unknown[] = [];
+const kan = { group: { list: async () => [{ id: 2, name: "Rust", color: "blue", collapsed: false, tabs: [] }],
+                       add: async (p: unknown) => { added.push(p); } } } as unknown as Client;
+await background({ type: "tab.updated", time: 0, changed: { title: "Rust closures" },
+                   tab: { id: 5, url: "https://…", title: "Rust closures", active: true, state: "ok",
+                          loading: false, loaded: true, devtools: false, zoom: 100 } }, kan);
+// added is [{ group: 2, tabs: [5] }]
+```
+
+Against a running Kan, `kan plugin run <id> '<event JSON>'` runs it once (with real effects) and replies with how long it took and any error.

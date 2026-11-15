@@ -40,6 +40,11 @@ mv packages/kan-plugin/commands.json.new packages/kan-plugin/commands.json
 for package in packages/*/; do
   if [[ -f "$package/package.json" ]]; then build_web "$package"; fi
 done
+# What Kan serves at kan://<plugin>/__kan/: the page that runs backgrounds,
+# and the client they get.
+mkdir -p "$APP/Contents/Resources/kan-client"
+ditto packages/kan-plugin/runtime "$APP/Contents/Resources/kan-client"
+ditto packages/kan-plugin/dist "$APP/Contents/Resources/kan-client/client"
 
 # Plugins that come with Kan (kan://<id>/); a user plugin with the same id
 # wins. One with a package.json is built, and its dist/ is the plugin.

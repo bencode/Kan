@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>background</title>
+<!--
+  Runs one event through a plugin's background, then says how it went.
+  Kan serves this page at kan://<plugin>/__kan/background.html?run=N#<JSON>,
+  a fresh page for every run: {run, script, event} come in the fragment, the
+  function is the default export of the plugin's script, and `kan` is the
+  same client as in the plugin's pages.
+-->
+<script type="module">
+  import { createClient } from "./client/index.js";
+
+  const { run, script, event } = JSON.parse(decodeURIComponent(location.hash.slice(1)));
+  // Kan's message router; the end of a run is not a command, so it does not go through kan.call.
+  const done = error => window.kanQuery({
+    request: JSON.stringify({ background: "done", run, error }),
+    onSuccess() {},
+    onFailure() {},
+  });
+
+  try {
+    const module = await import(new URL(`../${script}`, location.href).href);
+    if (typeof module.default !== "function") {
+      throw new Error(`${script} must export a function by default: export default (async (event, kan) => { … })`);
+    }
+    await module.default(event, createClient());
+    done(null);
+  } catch (error) {
+    done(error instanceof Error ? error.stack || error.message : String(error));
+  }
+</script>

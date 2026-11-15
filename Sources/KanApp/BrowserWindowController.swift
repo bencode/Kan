@@ -36,6 +36,11 @@ final class Tab {
   var inOpenerRun = false
   /// What plugins last heard about this tab (tab.updated sends changes only).
   var reported: (url: String, title: String, loading: Bool)?
+  /// The address and title backgrounds last heard (tab.updated), from the
+  /// tab's opening: a restored or new tab's first load is not a change.
+  var reportedAddress: (url: String, title: String)?
+  /// The group backgrounds last heard this tab was in (tab.grouped).
+  var reportedGroup: Int?
   /// The tab group it belongs to (BrowserWindowController keeps a group's
   /// tabs next to each other).
   var group: TabGroup?
@@ -429,6 +434,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     let tab = Tab(browser: browser)
     tab.intent = how.map { ($0, actor) }
     tab.group = group
+    tab.reportedGroup = group?.id
+    tab.reportedAddress = (browser.url, browser.title)
     tab.opener = opener
     tab.inOpenerRun = opener != nil
     tab.openerVisit = opener?.visit
@@ -447,8 +454,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     } else {
       syncStrip()
     }
+    if !restoring { pluginEvents.tabCreated(tab, opener: opener) }
     return tab
   }
+
+  /// Restoring the session: its tabs were opened before, not created now.
+  private var restoring = false
 
   func select(index: Int) {
     guard tabs.indices.contains(index) else { return }
@@ -512,6 +523,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     strip.setTabs(models, groups: groupModels, activeId: activeTab?.id)
     sidebar.setTabs(models, groups: groupModels, activeId: activeTab?.id)
     saveSession()
+    pluginEvents.groupsChanged()
   }
 
   private func updateToolbar() {
@@ -547,6 +559,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   /// Only the active tab loads; the others start their renderer when first
   /// shown, so a large session opens instantly and uses little memory.
   func restore(_ session: SessionStore.Session) {
+    restoring = true
+    defer { restoring = false }
     let active = min(max(session.active, 0), session.urls.count - 1)
     let groups = session.groups.map { saved -> TabGroup in
       let group = TabGroup(name: saved.name, color: GroupColor(rawValue: saved.color) ?? .grey)

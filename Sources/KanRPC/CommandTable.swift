@@ -77,6 +77,7 @@ public enum CommandTable {
     ("omnibox", "the address bar's suggestions"),
     ("window", "the browser window"),
     ("panel", "the side panel: a plugin beside the page"),
+    ("plugin", "plugins' backgrounds: functions Kan runs on events"),
     ("cdp", "raw Chrome DevTools Protocol"),
   ]
 
@@ -225,6 +226,13 @@ public enum CommandTable {
                 [.positional("plugin", "plugin id, from kan app plugins", required: false)], interactive: false),
     CommandSpec("panel.close", "Close Side Panel", "hide the side panel", interactive: false),
     CommandSpec("panel.toggle", "Show Side Panel", "open or close the side panel"),
+
+    CommandSpec("plugin.run", "Run Plugin Background",
+                "run a plugin's background once on an event, with real effects (to try it on a running Kan); "
+                  + "replies when it finishes, with ms and error",
+                [.positional("plugin", "plugin id, from kan app plugins"),
+                 .positional("event", "the event as JSON, e.g. {\"type\": \"tab.created\", \"tab\": {…}}",
+                             kind: .json)], interactive: false),
 
     CommandSpec("cdp.call", "DevTools Protocol", "raw Chrome DevTools Protocol call",
                 [.positional("method", "e.g. Network.getCookies"),

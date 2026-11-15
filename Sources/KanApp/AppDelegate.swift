@@ -28,6 +28,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
       guard let self else { return reply(false, "kan.call is unavailable") }
       commands.handlePluginCall(request, from: plugin, reply: reply)
     }
+    Backgrounds.shared.pluginCall = { [weak self] request, plugin, reply in
+      guard let self else { return reply(false, "kan.call is unavailable") }
+      commands.handlePluginCall(request, from: plugin, reply: reply)
+    }
     NSApp.mainMenu = buildMenu()
     // Always restore the previous session first; URLs given on the command
     // line open as extra tabs, like links opened from another app.
@@ -106,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
     quitting = true
     server?.stop()
     SessionStore.saveNow(window.session)
+    Backgrounds.shared.closeAll()
     window.closeAll()
     let deadline = Date().addingTimeInterval(3)
     let timer = Timer(timeInterval: 0.02, repeats: true) { timer in

@@ -17,6 +17,7 @@ devtools  open close toggle inspect console
 omnibox   suggest
 window    shot address tabs-vertical tabs-collapse
 panel     open close toggle
+plugin    run
 cdp       call
 ```
 

@@ -7,6 +7,7 @@ import type { Events } from "./events.js";
 import { groups, type Method } from "./gen/index.js";
 import { pageTransport, type Transport } from "./transport.js";
 
+export type * from "./background.js";
 export type { Call, Result } from "./call.js";
 export type * from "./events.js";
 export type * from "./gen/index.js";

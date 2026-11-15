@@ -520,6 +520,14 @@ final class Commands {
       }
       call.reply(.success(["panel": window.panelPlugin.map { $0 as Any } ?? NSNull(), "panelOpen": window.panelOpen]))
     }
+    on("plugin.run") { call in
+      guard let event = call.params["event"] as? [String: Any] else { throw RPCError("the event must be a JSON object") }
+      try Backgrounds.shared.run(call.required("plugin"), event: event) { ms, error in
+        var result: [String: Any] = ["ms": ms]
+        if let error { result["error"] = error }
+        call.reply(.success(result))
+      }
+    }
     on("window.tabs-collapse", enabled: { _ in window.tabsVertical }, checked: { _ in window.tabsCollapsed }) { call in
       window.setTabsCollapsed(call.params["on"] as? Bool ?? !window.tabsCollapsed)
       call.reply(.success(["tabsCollapsed": window.tabsCollapsed]))
@@ -553,23 +561,7 @@ final class Commands {
     }
   }
 
-  private func describe(_ tab: Tab) -> [String: Any] {
-    var info: [String: Any] = [
-      "id": tab.id,
-      "url": tab.browser.url,
-      "title": tab.browser.title,
-      "loading": tab.browser.loading,
-      "active": tab === window.activeTab,
-    ]
-    info["state"] = Commands.stateName(tab)
-    info["loaded"] = tab.browser.loaded
-    info["devtools"] = tab.devtools != nil
-    info["zoom"] = tab.browser.zoomPercent
-    if let group = tab.group { info["group"] = group.id }
-    if let opener = tab.opener { info["opener"] = opener.id }
-    if let reason = tab.browser.crashReason { info["crashReason"] = reason }
-    return info
-  }
+  private func describe(_ tab: Tab) -> [String: Any] { window.describe(tab) }
 
   private func describe(_ group: TabGroup) -> [String: Any] {
     ["id": group.id, "name": group.name, "color": group.color.rawValue, "collapsed": group.collapsed,

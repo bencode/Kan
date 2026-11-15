@@ -1,7 +1,7 @@
 // Type checks for the generated client (tsc only, never run). Correct calls
 // must compile; each @ts-expect-error line must fail to compile.
 
-import { createClient, type Graph, type Tab, type Transport } from "../src/index.js";
+import { createClient, type Background, type Graph, type Tab, type Transport } from "../src/index.js";
 
 const transport: Transport = { call: async () => null };
 const kan = createClient({ transport });
@@ -42,3 +42,24 @@ export async function wrong() {
   kan.on("tab.exploded", () => {});
   return n;
 }
+
+// A background, written as plugins write it.
+export const background = (async (event, kan) => {
+  if (event.type === "tab.updated") {
+    const title: string | undefined = event.changed.title;
+    void title;
+  } else if (event.type === "tab.grouped") {
+    const by: string = event.by;
+    void by;
+  }
+  const groups = await kan.group.list();
+  if (groups.length) await kan.group.add({ group: groups[0].id, tabs: [event.tab.id] });
+}) satisfies Background;
+
+// @ts-expect-error a background must take the event and return a promise
+export const notBackground = ((event: string) => event) satisfies Background;
+
+export const wrongEvent = (async event => {
+  // @ts-expect-error no such event
+  if (event.type === "tab.exploded") return;
+}) satisfies Background;

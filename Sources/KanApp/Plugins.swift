@@ -17,6 +17,11 @@ enum Plugins {
       .appendingPathComponent("plugins", isDirectory: true)
   }
 
+  /// What Kan serves at kan://<id>/__kan/ for every plugin.
+  static var kanDirectory: URL? {
+    Bundle.main.resourceURL?.appendingPathComponent("kan-client", isDirectory: true)
+  }
+
   /// Plugins that come with Kan; a user plugin with the same id wins.
   static var builtinDirectory: URL? {
     Bundle.main.resourceURL?.appendingPathComponent("plugins", isDirectory: true)
@@ -31,6 +36,29 @@ enum Plugins {
     /// The page shown in the side panel, a path inside the folder
     /// (Chrome's `"side_panel": {"default_path": …}`).
     let sidePanel: String?
+    /// A function Kan runs on events (see Backgrounds).
+    let background: Background?
+  }
+
+  /// `"background": {"script": "background.js", "events": […]}`: an ES
+  /// module whose default export Kan calls with each event named.
+  struct Background {
+    let script: String
+    let events: [String]
+  }
+
+  /// Events a background can be woken by.
+  static let backgroundEvents = ["tab.created", "tab.updated", "tab.grouped"]
+
+  /// Plugins with a background, enabled and loading, with their manifests'
+  /// backgrounds.
+  static func backgrounds() -> [(id: String, background: Background)] {
+    let disabled = Config.current().settings.disabledPlugins
+    return all().compactMap { plugin in
+      guard !disabled.contains(plugin.id), case .success(let manifest) = plugin.manifest,
+            let background = manifest.background else { return nil }
+      return (plugin.id, background)
+    }
   }
 
   /// A plugin that offers a side panel.
@@ -55,8 +83,14 @@ enum Plugins {
     }
     _ = try manifest(id, in: folder)  // a plugin without a valid manifest does not load
     guard isEnabled(id) else { throw Failure("plugin \"\(id)\" is disabled in config.json (plugins.disabled)") }
-    let root = folder.standardizedFileURL
-    var file = root.appendingPathComponent(String(path.drop { $0 == "/" })).standardizedFileURL
+    // kan://<id>/__kan/… is Kan's, the same for every plugin: the page that
+    // runs a background, and the client it uses (Resources/kan-client).
+    let relative = String(path.drop { $0 == "/" })
+    let kanFiles = relative.hasPrefix("__kan/")
+    guard let base = kanFiles ? kanDirectory : folder else { throw Failure("\(id): no \(relative) in this build of Kan") }
+    let root = base.standardizedFileURL
+    var file = root.appendingPathComponent(kanFiles ? String(relative.dropFirst("__kan/".count)) : relative)
+      .standardizedFileURL
     if isDirectory(file) { file.appendPathComponent("index.html") }
     guard file.path.hasPrefix(root.path + "/") else {
       throw Failure("\(id): \(path) is outside the plugin's folder")
@@ -93,6 +127,12 @@ enum Plugins {
         if let description = manifest.description { info["description"] = description }
         if let icon = manifest.icon { info["icon"] = "kan://\(plugin.id)/\(icon)" }
         if let panel = manifest.sidePanel { info["sidePanel"] = "kan://\(plugin.id)/\(panel)" }
+        if let background = manifest.background {
+          var state = Backgrounds.shared.state(of: plugin.id)
+          state["script"] = background.script
+          state["events"] = background.events
+          info["background"] = state
+        }
       case .failure(let error):
         info["error"] = "\(error)"
       }
@@ -161,7 +201,7 @@ enum Plugins {
     guard let fields = object as? [String: Any] else {
       throw Failure("\(file): expected an object, like {\"name\": …, \"version\": …}")
     }
-    // Other keys are left for later (permissions, for a plugin market).
+    // Other keys are ignored.
     func text(_ key: String) throws -> String? {
       guard let value = fields[key] else { return nil }
       guard let text = value as? String, !text.isEmpty else {
@@ -178,8 +218,18 @@ enum Plugins {
       }
       sidePanel = path
     }
+    var background: Background?
+    if let value = fields["background"] {
+      let shape = "\"background\" must be like {\"script\": \"background.js\", \"events\": [\"tab.created\"]}"
+      guard let object = value as? [String: Any], let script = object["script"] as? String, !script.isEmpty,
+            let events = object["events"] as? [String], !events.isEmpty else { throw Failure("\(file): \(shape)") }
+      if let unknown = events.first(where: { !backgroundEvents.contains($0) }) {
+        throw Failure("\(file): no background event \"\(unknown)\" (known: \(backgroundEvents.joined(separator: ", ")))")
+      }
+      background = Background(script: script, events: events)
+    }
     return Manifest(name: name, version: version, description: try text("description"), icon: try text("icon"),
-                    sidePanel: sidePanel)
+                    sidePanel: sidePanel, background: background)
   }
 
   private static func isDirectory(_ url: URL) -> Bool {

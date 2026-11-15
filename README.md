@@ -120,6 +120,18 @@ A plugin can also live in the side panel, right of the page as in Chrome: add `"
 
 Kan comes with one, Navigation (`plugins/navigation`, Svelte and TypeScript on `@kan/plugin`, built by `bundle.sh` with `npm run build`): Path shows how you got to the page you are on, as a tree of today's pages, each under the page whose link or new tab led to it, back to where the trail began even on an earlier day, with branches away from the current page folded and sign-in or redirect pages dimmed; Time shows where today's time went, by site and as a timeline of pages with how long each was looked at. Click a page to switch to its tab or open it again.
 
+A plugin can also have a background: a function Kan runs on events, without any page of the plugin being open. Name it in the manifest, `"background": {"script": "background.js", "events": ["tab.created", "tab.updated", "tab.grouped"]}`, and export it by default from that ES module:
+
+```ts
+import type { Background } from "@kan/plugin";
+
+export default (async (event, kan) => {
+  if (event.type === "tab.updated" && event.changed.title) { /* … kan.group.add(…) */ }
+}) satisfies Background;
+```
+
+Each event carries the whole tab (as `tab.list` shows it); `tab.updated` says what changed (address or title), `tab.grouped` the group it left and joined and who moved it. Each run is stateless: the module loads in a fresh page in a hidden browser, is called once, and nothing in it survives to the next event, so it asks Kan for what it needs through `kan`, the same client as in pages (it can also `fetch`). A plugin's runs are queued one at a time and end after 30 s; the hidden browser closes 30 s after the last run. What a background does is recorded as `plugin:<id>`, like an agent's actions under its name. `kan app plugins` shows each background's runs, failures and last run, and `kan plugin run <id> '<event JSON>'` runs it once on an event of your choice.
+
 Every installed plugin is on until it is listed in `config.json`'s `plugins.disabled` (`{"plugins": {"disabled": ["navigation"]}}`); a disabled plugin's pages do not load, one already open gets no events and its `kan.call` fails, and it leaves the side panel's menu. The side panel opens with the plugin named (`kan panel open <id>` or its menu), else the one used last, else `side_panel` from `config.json` (Kan's default is its own Navigation). With none of them, showing the panel (the toolbar button, View > Show Side Panel, `kan panel toggle`) opens it empty for you to pick, and `kan panel open` says which there are: Kan does not pick one for you.
 
 Nothing watches the folder or the settings: after changing a plugin, reload its page. `kan app plugins` lists plugins, whether each is enabled, and says why one does not load.

@@ -3,7 +3,8 @@ import CEFBridge
 
 /// What plugins hear about the window: built here from what happened, and
 /// delivered to plugin pages that listen with `kan.on` (the side panel and
-/// plugin pages in tabs). Disabled plugins hear nothing.
+/// plugin pages in tabs) and to backgrounds whose manifests name the event
+/// (with the whole tab, as tab.list shows it). Disabled plugins hear nothing.
 final class PluginEvents {
   private unowned let window: BrowserWindowController
 
@@ -25,9 +26,42 @@ final class PluginEvents {
     if now.title != tab.reported?.title { changes["title"] = now.title }
     if now.loading != tab.reported?.loading { changes["loading"] = now.loading }
     tab.reported = now
-    guard !changes.isEmpty else { return }
-    changes["tab"] = tab.id
-    toPages("tab.updated", changes)
+    if !changes.isEmpty {
+      changes["tab"] = tab.id
+      toPages("tab.updated", changes)
+    }
+    // Backgrounds hear of a new address or title, not of loading.
+    var address: [String: Any] = [:]
+    if now.url != tab.reportedAddress?.url { address["url"] = now.url }
+    if now.title != tab.reportedAddress?.title { address["title"] = now.title }
+    tab.reportedAddress = (now.url, now.title)
+    if !address.isEmpty { toBackgrounds("tab.updated", ["tab": window.describe(tab), "changed": address]) }
+  }
+
+  /// A tab opened (not restored with the session).
+  func tabCreated(_ tab: Tab, opener: Tab?) {
+    var data: [String: Any] = ["tab": window.describe(tab)]
+    if let opener { data["opener"] = opener.id }
+    toBackgrounds("tab.created", data)
+  }
+
+  /// After tabs or groups changed: tab.grouped for each tab whose group is
+  /// not the one backgrounds last heard, with who changed it.
+  func groupsChanged() {
+    for tab in window.tabs where tab.group?.id != tab.reportedGroup {
+      var data: [String: Any] = ["tab": window.describe(tab), "by": Caller.current.actor]
+      if let from = tab.reportedGroup { data["from"] = from }
+      if let to = tab.group?.id { data["to"] = to }
+      tab.reportedGroup = tab.group?.id
+      toBackgrounds("tab.grouped", data)
+    }
+  }
+
+  private func toBackgrounds(_ type: String, _ data: [String: Any]) {
+    var event = data
+    event["type"] = type
+    event["time"] = Int64(Date().timeIntervalSince1970 * 1000)
+    Backgrounds.shared.dispatch(event)
   }
 
   private func toPages(_ event: String, _ data: [String: Any]) {
@@ -40,5 +74,26 @@ final class PluginEvents {
       guard let id = Plugins.id(of: tab.browser.url), Plugins.isEnabled(id) else { continue }
       tab.browser.sendPluginEvent(message)
     }
+  }
+}
+
+extension BrowserWindowController {
+  /// A tab as commands and plugin events report it (tab.list's shape).
+  func describe(_ tab: Tab) -> [String: Any] {
+    var info: [String: Any] = [
+      "id": tab.id,
+      "url": tab.browser.url,
+      "title": tab.browser.title,
+      "loading": tab.browser.loading,
+      "active": tab === activeTab,
+    ]
+    info["state"] = Commands.stateName(tab)
+    info["loaded"] = tab.browser.loaded
+    info["devtools"] = tab.devtools != nil
+    info["zoom"] = tab.browser.zoomPercent
+    if let group = tab.group { info["group"] = group.id }
+    if let opener = tab.opener { info["opener"] = opener.id }
+    if let reason = tab.browser.crashReason { info["crashReason"] = reason }
+    return info
   }
 }
