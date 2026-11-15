@@ -9,15 +9,38 @@ import KanRPC
 final class Config {
   static let defaultLibrary = "~/Kan"
 
+  /// The settings in effect. Missing keys have their defaults.
+  struct Settings {
+    var library = Config.defaultLibrary
+
+    var json: [String: Any] { ["library": library] }
+  }
+
+  /// A setting: its key, and how a value from the file sets it (nil: the
+  /// key is absent). Returns an error message for a bad value.
+  private struct Key {
+    let name: String
+    let apply: (Any?, inout Settings) -> String?
+  }
+
+  private static let keys: [Key] = [
+    Key(name: "library") { value, settings in
+      guard let value else { return nil }
+      guard let text = value as? String, !text.isEmpty else { return "expected a path string for \"library\"" }
+      settings.library = text
+      return nil
+    },
+  ]
+
   let path = KanRPC.configPath
-  private var library = Config.defaultLibrary
+  private var settings = Settings()
   private var error: String?
 
   /// Where files worth keeping go (agents' notes, guides): expanded, and
   /// created if missing.
   var libraryURL: URL {
     load()
-    let url = URL(fileURLWithPath: (library as NSString).expandingTildeInPath).standardizedFileURL
+    let url = URL(fileURLWithPath: (settings.library as NSString).expandingTildeInPath).standardizedFileURL
     try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
   }
@@ -25,46 +48,50 @@ final class Config {
   /// For `app.config`: the file, the values in effect, any error.
   var json: [String: Any] {
     let library = libraryURL.path  // loads the file
-    var info: [String: Any] = ["path": path, "values": ["library": self.library], "library": library]
+    var info: [String: Any] = ["path": path, "values": settings.json, "library": library]
     if let error { info["error"] = error }
     return info
   }
 
   /// Read the file. Missing: defaults. Invalid: keep the last good values.
   private func load() {
-    guard let data = FileManager.default.contents(atPath: path) else {
-      library = Config.defaultLibrary
+    switch Config.read(path) {
+    case .success(let read):
+      settings = read
       error = nil
-      return
+    case .failure(let failure):
+      error = failure.message
     }
+  }
+
+  struct Failure: Error {
+    let message: String
+  }
+
+  /// The settings in a file: defaults when it is missing, or what is wrong
+  /// with it. Keeps no state, so any thread may call it.
+  static func read(_ path: String) -> Result<Settings, Failure> {
+    let name = (path as NSString).lastPathComponent
+    guard let data = FileManager.default.contents(atPath: path) else { return .success(Settings()) }
     let object: Any
     do {
       object = try JSONSerialization.jsonObject(with: data)
     } catch {
-      self.error = "\(name): \(Config.describe(error, in: data))"
-      return
+      return .failure(Failure(message: "\(name): \(describe(error, in: data))"))
     }
-    guard let settings = object as? [String: Any] else {
-      error = "\(name): expected an object, like {\"library\": \"~/Kan\"}"
-      return
+    guard let values = object as? [String: Any] else {
+      return .failure(Failure(message: "\(name): expected an object, like {\"library\": \"~/Kan\"}"))
     }
-    if let unknown = settings.keys.sorted().first(where: { $0 != "library" }) {
-      error = "\(name): unknown setting \"\(unknown)\" (known: library)"
-      return
+    let known = keys.map(\.name)
+    if let unknown = values.keys.sorted().first(where: { !known.contains($0) }) {
+      return .failure(Failure(message: "\(name): unknown setting \"\(unknown)\" (known: \(known.joined(separator: ", ")))"))
     }
-    if let value = settings["library"] {
-      guard let text = value as? String, !text.isEmpty else {
-        error = "\(name): expected a path string for \"library\""
-        return
-      }
-      library = text
-    } else {
-      library = Config.defaultLibrary
+    var settings = Settings()
+    for key in keys {
+      if let problem = key.apply(values[key.name], &settings) { return .failure(Failure(message: "\(name): \(problem)")) }
     }
-    error = nil
+    return .success(settings)
   }
-
-  private var name: String { (path as NSString).lastPathComponent }
 
   /// JSONSerialization reports a character offset; people and agents
   /// need a line. Also used for plugin manifests.
