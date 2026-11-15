@@ -9,11 +9,22 @@ import KanRPC
 final class Config {
   static let defaultLibrary = "~/Kan"
 
+  /// The plugin the side panel shows when none is named or was used last:
+  /// Kan's own, in the open, one line to change.
+  static let defaultSidePanel = "navigation"
+
   /// The settings in effect. Missing keys have their defaults.
   struct Settings {
     var library = Config.defaultLibrary
+    /// Plugins that do not load (`plugins.disabled`).
+    var disabledPlugins: [String] = []
+    /// The side panel's default plugin; nil: none, the person chooses.
+    var sidePanel: String? = Config.defaultSidePanel
 
-    var json: [String: Any] { ["library": library] }
+    var json: [String: Any] {
+      ["library": library, "plugins": ["disabled": disabledPlugins],
+       "side_panel": sidePanel.map { $0 as Any } ?? NSNull()]
+    }
   }
 
   /// A setting: its key, and how a value from the file sets it (nil: the
@@ -30,11 +41,46 @@ final class Config {
       settings.library = text
       return nil
     },
+    Key(name: "plugins") { value, settings in
+      guard let value else { return nil }
+      guard let plugins = value as? [String: Any] else { return "expected an object for \"plugins\", like {\"disabled\": []}" }
+      if let unknown = plugins.keys.sorted().first(where: { $0 != "disabled" }) {
+        return "unknown setting \"plugins.\(unknown)\" (known: plugins.disabled)"
+      }
+      guard let disabled = plugins["disabled"] else { return nil }
+      guard let ids = disabled as? [String] else { return "plugins.disabled must be a list of plugin ids" }
+      settings.disabledPlugins = ids
+      return nil
+    },
+    Key(name: "side_panel") { value, settings in
+      guard let value else { return nil }
+      if value is NSNull { settings.sidePanel = nil; return nil }
+      guard let id = value as? String, !id.isEmpty else { return "side_panel must be a plugin id or null" }
+      settings.sidePanel = id
+      return nil
+    },
   ]
 
   let path = KanRPC.configPath
   private var settings = Settings()
   private var error: String?
+
+  /// The settings in effect now, from any thread: the file's, or the last
+  /// good ones when it is broken (with what is wrong). A file broken since
+  /// launch has no good values yet: the defaults apply until it is fixed.
+  static func current(_ path: String = KanRPC.configPath) -> (settings: Settings, error: String?) {
+    lock.lock()
+    defer { lock.unlock() }
+    switch read(path) {
+    case .success(let read):
+      lastGood = read
+      return (read, nil)
+    case .failure(let failure):
+      return (lastGood, failure.message)
+    }
+  }
+  private static let lock = NSLock()
+  nonisolated(unsafe) private static var lastGood = Settings()
 
   /// Where files worth keeping go (agents' notes, guides): expanded, and
   /// created if missing.
@@ -55,13 +101,7 @@ final class Config {
 
   /// Read the file. Missing: defaults. Invalid: keep the last good values.
   private func load() {
-    switch Config.read(path) {
-    case .success(let read):
-      settings = read
-      error = nil
-    case .failure(let failure):
-      error = failure.message
-    }
+    (settings, error) = Config.current(path)
   }
 
   struct Failure: Error {

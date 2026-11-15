@@ -219,7 +219,8 @@ public enum CommandTable {
                 [.option("on", "true or false (default: switch)", kind: .bool)]),
 
     CommandSpec("panel.open", "Open Side Panel",
-                "show a plugin's side panel right of the page (default: the one used last); "
+                "show a plugin's side panel right of the page (default: the one used last, else side_panel "
+                  + "in config.json); "
                   + "it stays while tabs change, and its commands act on the tab the user sees",
                 [.positional("plugin", "plugin id, from kan app plugins", required: false)], interactive: false),
     CommandSpec("panel.close", "Close Side Panel", "hide the side panel", interactive: false),

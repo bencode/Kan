@@ -15,8 +15,10 @@ final class SidePanel: NSObject, NSMenuDelegate {
   /// The panel as a whole; the window controller pins its top, bottom and
   /// trailing edges, the panel sets its width.
   let view = NSView()
-  /// The plugin shown, nil while closed.
+  /// The plugin shown, nil while closed or choosing.
   private(set) var plugin: String?
+  /// Shown, with a plugin or asking for one.
+  var isOpen: Bool { !view.isHidden }
   /// The panel's page, nil while closed.
   private(set) var browser: KanBrowser?
 
@@ -29,6 +31,8 @@ final class SidePanel: NSObject, NSMenuDelegate {
   private lazy var closeButton = IconButton(symbol: "xmark", label: "Close Side Panel", pointSize: 12,
                                             target: self, action: #selector(closeClicked))
   private let host = NSView()
+  /// Shown in place of a page while no plugin is chosen.
+  private let message = NSTextField(wrappingLabelWithString: "")
   private var widthConstraint: NSLayoutConstraint!
 
   private var width: CGFloat {
@@ -48,13 +52,17 @@ final class SidePanel: NSObject, NSMenuDelegate {
     picker.target = self
     picker.action = #selector(pickerChanged)
     divider.onDrag = { [weak self] point in self?.drag(to: point) }
-    for subview in [divider, header, picker, closeButton, host] as [NSView] {
+    message.textColor = .secondaryLabelColor
+    message.alignment = .center
+    message.isHidden = true
+    for subview in [divider, header, picker, closeButton, host, message] as [NSView] {
       subview.translatesAutoresizingMaskIntoConstraints = false
     }
     view.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(header)
     view.addSubview(host)
     view.addSubview(divider)
+    host.addSubview(message)
     header.addSubview(picker)
     header.addSubview(closeButton)
     widthConstraint = view.widthAnchor.constraint(equalToConstant: 0)
@@ -79,12 +87,16 @@ final class SidePanel: NSObject, NSMenuDelegate {
       host.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
       host.trailingAnchor.constraint(equalTo: view.trailingAnchor),
       host.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+      message.topAnchor.constraint(equalTo: host.topAnchor, constant: 24),
+      message.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 20),
+      message.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -20),
     ])
     view.isHidden = true
   }
 
   /// Show `panel` (switching the page if another plugin is shown).
   func open(_ panel: Plugins.Panel, delegate: KanBrowserDelegate) {
+    message.isHidden = true
     if plugin != panel.id || browser == nil {
       if let browser {
         browser.loadURL(panel.url)
@@ -102,17 +114,34 @@ final class SidePanel: NSObject, NSMenuDelegate {
     updatePicker(selecting: panel.id)
   }
 
+  /// Show the panel with no plugin: the person picks one in the header.
+  /// Kan does not choose for them.
+  func openChooser() {
+    browser?.close()
+    browser = nil
+    plugin = nil
+    view.isHidden = false
+    widthConstraint.constant = clamped(width)
+    let none = Plugins.panels().isEmpty
+    message.stringValue = none
+      ? "No plugin has a side panel. A plugin offers one with \"side_panel\" in its manifest.json."
+      : "Choose a side panel in the menu above. To open one by default, set \"side_panel\" in config.json."
+    message.isHidden = false
+    updatePicker(selecting: nil)
+  }
+
   func close() {
     browser?.close()
     browser = nil
     plugin = nil
+    message.isHidden = true
     widthConstraint.constant = 0
     view.isHidden = true
   }
 
   /// Re-fit after the window was resized, keeping some of the page visible.
   func containerDidResize() {
-    if plugin != nil { widthConstraint.constant = clamped(width) }
+    if isOpen { widthConstraint.constant = clamped(width) }
   }
 
   // MARK: Header
@@ -128,7 +157,12 @@ final class SidePanel: NSObject, NSMenuDelegate {
 
   private func updatePicker(selecting id: String?) {
     picker.removeAllItems()
-    for panel in Plugins.panels() {
+    let panels = Plugins.panels()
+    if id == nil {
+      picker.menu?.addItem(NSMenuItem(title: panels.isEmpty ? "No Side Panels" : "Choose a Side Panel",
+                                      action: nil, keyEquivalent: ""))
+    }
+    for panel in panels {
       let item = NSMenuItem(title: panel.name, action: nil, keyEquivalent: "")
       item.representedObject = panel.id
       if let icon = panel.icon.flatMap({ NSImage(contentsOf: $0) }) {
@@ -136,6 +170,12 @@ final class SidePanel: NSObject, NSMenuDelegate {
         item.image = icon
       }
       picker.menu?.addItem(item)
+    }
+    // The plugin shown may have been turned off meanwhile: keep naming it.
+    if let id, !panels.contains(where: { $0.id == id }) {
+      let item = NSMenuItem(title: "\(id) (disabled)", action: nil, keyEquivalent: "")
+      item.representedObject = id
+      picker.menu?.insertItem(item, at: 0)
     }
     if let index = picker.itemArray.firstIndex(where: { $0.representedObject as? String == id }) {
       picker.selectItem(at: index)
@@ -150,7 +190,7 @@ final class SidePanel: NSObject, NSMenuDelegate {
   }
 
   private func drag(to point: NSPoint) {
-    guard plugin != nil else { return }
+    guard isOpen else { return }
     // `point` is in the panel's coordinates: dragging left of its edge widens it.
     let value = clamped(widthConstraint.constant - point.x)
     width = value

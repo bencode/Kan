@@ -54,6 +54,7 @@ enum Plugins {
       throw Failure("no plugin \"\(id)\" in \(userDirectory.path)")
     }
     _ = try manifest(id, in: folder)  // a plugin without a valid manifest does not load
+    guard isEnabled(id) else { throw Failure("plugin \"\(id)\" is disabled in config.json (plugins.disabled)") }
     let root = folder.standardizedFileURL
     var file = root.appendingPathComponent(String(path.drop { $0 == "/" })).standardizedFileURL
     if isDirectory(file) { file.appendPathComponent("index.html") }
@@ -66,11 +67,25 @@ enum Plugins {
     return file
   }
 
+  /// The plugin a kan:// address belongs to, nil for any other address.
+  static func id(of url: String) -> String? {
+    guard url.hasPrefix("kan://") else { return nil }
+    return url.dropFirst("kan://".count).split(whereSeparator: { "/?#".contains($0) }).first.map(String.init)
+  }
+
+  /// Whether the person left the plugin on: not in config.json's
+  /// `plugins.disabled`. Read when used, from any thread.
+  static func isEnabled(_ id: String) -> Bool {
+    !Config.current().settings.disabledPlugins.contains(id)
+  }
+
   /// Every plugin, for `app.plugins`: id, name, version, description, icon,
-  /// path, builtin; a plugin that cannot load says why in `error`.
+  /// path, builtin, enabled; a plugin that cannot load says why in `error`.
   static func list() -> [[String: Any]] {
-    all().map { plugin in
-      var info: [String: Any] = ["id": plugin.id, "path": plugin.folder.path, "builtin": plugin.builtin]
+    let disabled = Config.current().settings.disabledPlugins
+    return all().map { plugin in
+      var info: [String: Any] = ["id": plugin.id, "path": plugin.folder.path, "builtin": plugin.builtin,
+                                 "enabled": !disabled.contains(plugin.id)]
       switch plugin.manifest {
       case .success(let manifest):
         info["name"] = manifest.name
@@ -85,10 +100,13 @@ enum Plugins {
     }
   }
 
-  /// Plugins with a side panel, by id; those that do not load are left out.
+  /// Plugins with a side panel, by id; those that are disabled or do not
+  /// load are left out.
   static func panels() -> [Panel] {
-    all().compactMap { plugin in
-      guard case .success(let manifest) = plugin.manifest, let path = manifest.sidePanel else { return nil }
+    let disabled = Config.current().settings.disabledPlugins
+    return all().compactMap { plugin in
+      guard !disabled.contains(plugin.id), case .success(let manifest) = plugin.manifest,
+            let path = manifest.sidePanel else { return nil }
       return Panel(id: plugin.id, name: manifest.name, url: "kan://\(plugin.id)/\(path)",
                    icon: manifest.icon.flatMap { try? resolve(plugin.id, $0) })
     }

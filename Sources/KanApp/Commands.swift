@@ -107,6 +107,10 @@ final class Commands {
           let method = object["method"] as? String else {
       return reply(false, "kan.call(method, params): bad request")
     }
+    // A plugin turned off while its page was open stops acting until it is on again.
+    guard Plugins.isEnabled(plugin) else {
+      return reply(false, "plugin \"\(plugin)\" is disabled in config.json (plugins.disabled)")
+    }
     let params = object["params"] as? [String: Any] ?? [:]
     let caller: Caller = object["gesture"] as? Bool == true ? .person(via: plugin) : .plugin(plugin)
     handle(method: method, params: params, caller: caller) { result in
@@ -150,6 +154,7 @@ final class Commands {
                            "defaultBrowser": AppDelegate.isDefaultBrowser,
                            "tabsVertical": window.tabsVertical, "tabsCollapsed": window.tabsCollapsed,
                            "library": config.libraryURL.path, "panel": window.panelPlugin.map { $0 as Any } ?? NSNull(),
+                           "panelOpen": window.panelOpen,
                            "attention": window.activeTime.attention]))
     }
     on("app.config") { call in call.reply(.success(config.json)) }
@@ -494,19 +499,20 @@ final class Commands {
       call.reply(.success(["tabsVertical": window.tabsVertical]))
     }
     on("panel.open") { call in
-      call.reply(.success(["panel": try window.openPanel(call.string("plugin"))]))
+      call.reply(.success(["panel": try window.openPanel(call.string("plugin")).map { $0 as Any } ?? NSNull()]))
     }
     on("panel.close") { call in
       window.closePanel()
       call.reply(.success(["panel": NSNull()]))
     }
-    on("panel.toggle", checked: { _ in window.panelPlugin != nil }) { call in
-      if window.panelPlugin != nil {
+    on("panel.toggle", checked: { _ in window.panelOpen }) { call in
+      if window.panelOpen {
         window.closePanel()
       } else {
-        try window.openPanel(nil)
+        // Showing the panel: with nothing chosen, it asks the person to pick.
+        try window.openPanel(nil, choose: true)
       }
-      call.reply(.success(["panel": window.panelPlugin.map { $0 as Any } ?? NSNull()]))
+      call.reply(.success(["panel": window.panelPlugin.map { $0 as Any } ?? NSNull(), "panelOpen": window.panelOpen]))
     }
     on("window.tabs-collapse", enabled: { _ in window.tabsVertical }, checked: { _ in window.tabsCollapsed }) { call in
       window.setTabsCollapsed(call.params["on"] as? Bool ?? !window.tabsCollapsed)

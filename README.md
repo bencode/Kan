@@ -53,7 +53,7 @@ While Kan is running it listens on `~/Library/Application Support/Kan/kan.sock` 
 
 `scripts/install.sh` also links `kan` into `~/.local/bin` and the `kan` skill (`skills/kan`) into `~/.claude/skills` and `~/.codex/skills`, so Claude Code and Codex know Kan's commands. The skill only lists them: `kan help <group> [verb]` and `kan app commands` give exact usage, and errors say what was wrong. Codex's default sandbox blocks Kan's socket; allow it with `[sandbox_workspace_write] network_access = true` in `~/.codex/config.toml`.
 
-Settings live in `~/.config/kan/config.json` (`$KAN_HOME/config.json` for a development instance), with no settings screen: edit the file and it applies the next time a setting is used (nothing watches it); `kan app config` shows its path, values and any error. The first setting is `library` (default `~/Kan`), the folder where agents keep files worth keeping. Local files open by path (`kan open report.html` from the caller's directory); an agent that edits a page you have open reloads it with `kan page reload`, which keeps the scroll position.
+Settings live in `~/.config/kan/config.json` (`$KAN_HOME/config.json` for a development instance), with no settings screen: edit the file and it applies the next time a setting is used (nothing watches it); `kan app config` shows its path, values and any error. Settings: `library` (default `~/Kan`), the folder where agents keep files worth keeping; `plugins.disabled`, plugins that do not load (default none); `side_panel`, the plugin the side panel opens with (default `navigation`, `null` for none). Local files open by path (`kan open report.html` from the caller's directory); an agent that edits a page you have open reloads it with `kan page reload`, which keeps the scroll position.
 
 Every action in Kan is a named command, `<group>.<verb>`, kept in one table (`Sources/KanRPC/CommandTable.swift`), as in Emacs: menus, shortcuts and toolbar buttons run these commands for the person, and agents run the same ones. `kan help` lists the groups, `kan help <group>` their commands.
 
@@ -107,7 +107,9 @@ A plugin can also live in the side panel, right of the page as in Chrome: add `"
 
 Kan comes with one, Navigation (`plugins/navigation`, Svelte and TypeScript, built by `bundle.sh` with `npm run build`): Path shows how you got to the page you are on, as a tree of today's pages, each under the page whose link or new tab led to it, back to where the trail began even on an earlier day, with branches away from the current page folded and sign-in or redirect pages dimmed; Time shows where today's time went, by site and as a timeline of pages with how long each was looked at. Click a page to switch to its tab or open it again.
 
-Nothing watches the folder: after changing a plugin, reload its page. `kan app plugins` lists plugins and says why one does not load.
+Every installed plugin is on until it is listed in `config.json`'s `plugins.disabled` (`{"plugins": {"disabled": ["navigation"]}}`); a disabled plugin's pages do not load, one already open gets no events and its `kan.call` fails, and it leaves the side panel's menu. The side panel opens with the plugin named (`kan panel open <id>` or its menu), else the one used last, else `side_panel` from `config.json` (Kan's default is its own Navigation). With none of them, showing the panel (the toolbar button, View > Show Side Panel, `kan panel toggle`) opens it empty for you to pick, and `kan panel open` says which there are: Kan does not pick one for you.
+
+Nothing watches the folder or the settings: after changing a plugin, reload its page. `kan app plugins` lists plugins, whether each is enabled, and says why one does not load.
 
 ## License
 
