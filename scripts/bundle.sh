@@ -26,6 +26,10 @@ cp "$BIN/KanApp" "$APP/Contents/MacOS/Kan"
 cp "$BIN/kan" "$APP/Contents/Resources/bin/kan"
 ditto "vendor/cef/Release/Chromium Embedded Framework.framework" \
   "$APP/Contents/Frameworks/Chromium Embedded Framework.framework"
+# Plugins that come with Kan (kan://<id>/); a user plugin with the same id wins.
+if [[ -d plugins ]] && [[ -n "$(ls -A plugins)" ]]; then
+  ditto plugins "$APP/Contents/Resources/plugins"
+fi
 
 plist() { # path executable identifier extra-keys
   cat > "$1" <<EOF

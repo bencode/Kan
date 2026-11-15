@@ -95,9 +95,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   private let strip = TabStripView()
   private let toolbar = TitleBarFillView()
   private let content = NSView()
-  private let devTools = DevToolsDock()
+  let devTools = DevToolsDock()
   /// Plugins beside the page (Chrome's side panel).
-  private let sidePanel = SidePanel()
+  let sidePanel = SidePanel()
   /// The page with its docked DevTools, left of the side panel.
   private let pageArea = NSView()
   /// Runs a command from the command table as the person (set by
@@ -985,58 +985,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
       anchor = tabs[i]
     }
     openTab(url: url, foreground: foreground, after: anchor, how: .link, group: opener?.group, opener: opener)
-  }
-
-  // MARK: Actions
-
-  // MARK: Side panel and plugin events
-
-  /// The plugin in the side panel, nil while closed.
-  var panelPlugin: String? { sidePanel.plugin }
-
-  /// Open the side panel with `plugin`, or the one used last, or the first
-  /// plugin that has a side panel. Returns the plugin shown.
-  @discardableResult
-  func openPanel(_ plugin: String?) throws -> String {
-    let panels = Plugins.panels()
-    let last = KanRPC.defaults.string(forKey: "SidePanelPlugin")
-    guard let panel = plugin.map({ id in panels.first { $0.id == id } })
-      ?? panels.first(where: { $0.id == last }) ?? panels.first else {
-      if let plugin { throw RPCError("no side panel in plugin \"\(plugin)\"; see kan app plugins") }
-      throw RPCError("no plugin has a side panel; add \"side_panel\": {\"default_path\": \"panel.html\"} to its manifest.json")
-    }
-    sidePanel.open(panel, delegate: self)
-    KanRPC.defaults.set(panel.id, forKey: "SidePanelPlugin")
-    devTools.containerDidResize()
-    return panel.id
-  }
-
-  func closePanel() {
-    sidePanel.close()
-    devTools.containerDidResize()
-  }
-
-  /// `kan.on` events, to every plugin page that listens: the side panel and
-  /// plugin pages in tabs.
-  private func sendPluginEvent(_ event: String, _ data: [String: Any]) {
-    guard let json = try? JSONSerialization.data(withJSONObject: ["event": event, "data": data]) else { return }
-    let message = String(decoding: json, as: UTF8.self)
-    sidePanel.browser?.sendPluginEvent(message)
-    for tab in tabs where tab.browser.url.hasPrefix("kan://") { tab.browser.sendPluginEvent(message) }
-  }
-
-  /// tab.updated with what changed since plugins last heard (Chrome's
-  /// tabs.onUpdated changeInfo).
-  private func reportUpdate(_ tab: Tab) {
-    let now = (url: tab.browser.url, title: tab.browser.title, loading: tab.browser.loading)
-    var changes: [String: Any] = [:]
-    if now.url != tab.reported?.url { changes["url"] = now.url }
-    if now.title != tab.reported?.title { changes["title"] = now.title }
-    if now.loading != tab.reported?.loading { changes["loading"] = now.loading }
-    tab.reported = now
-    guard !changes.isEmpty else { return }
-    changes["tab"] = tab.id
-    sendPluginEvent("tab.updated", changes)
   }
 
   // MARK: Actions (run through Commands)
