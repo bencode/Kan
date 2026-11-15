@@ -103,6 +103,12 @@ func groupHelp(_ group: String) -> String {
 var args = Array(CommandLine.arguments.dropFirst())
 
 if args.isEmpty || ["help", "-h", "--help"].contains(args[0]) {
+  // The whole command table as JSON, as `kan app commands` returns it, but
+  // without a running Kan (the plugin client is generated from it).
+  if args.count == 2, args[1] == "--json" {
+    print(String(decoding: KanRPC.encode(CommandTable.json), as: UTF8.self))
+    exit(0)
+  }
   switch args.count {
   case 0, 1: print(overview)
   case 2: print(groupHelp(args[1]))

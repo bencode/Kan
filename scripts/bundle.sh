@@ -26,13 +26,22 @@ cp "$BIN/KanApp" "$APP/Contents/MacOS/Kan"
 cp "$BIN/kan" "$APP/Contents/Resources/bin/kan"
 ditto "vendor/cef/Release/Chromium Embedded Framework.framework" \
   "$APP/Contents/Frameworks/Chromium Embedded Framework.framework"
+# Web projects (a folder with package.json): installed exactly as locked and
+# built with their own `npm run build`. Packages first: plugins use them.
+build_web() {
+  (cd "$1" && npm ci --silent --no-audit --no-fund && npm run --silent build >/dev/null)
+}
+for package in packages/*/; do
+  if [[ -f "$package/package.json" ]]; then build_web "$package"; fi
+done
+
 # Plugins that come with Kan (kan://<id>/); a user plugin with the same id
-# wins. One with a package.json is built (npm run build into dist/).
+# wins. One with a package.json is built, and its dist/ is the plugin.
 for plugin in plugins/*/; do
   [[ -d "$plugin" ]] || continue
   id=$(basename "$plugin")
   if [[ -f "$plugin/package.json" ]]; then
-    (cd "$plugin" && npm ci --silent --no-audit --no-fund && npm run --silent build >/dev/null)
+    build_web "$plugin"
     ditto "$plugin/dist" "$APP/Contents/Resources/plugins/$id"
   else
     ditto "$plugin" "$APP/Contents/Resources/plugins/$id"
