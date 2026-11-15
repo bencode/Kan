@@ -28,12 +28,28 @@ final class KanDB {
 
   deinit { sqlite3_close_v2(handle) }
 
+  /// A new database gets `schema`, the latest; one made by an older Kan runs
+  /// each migration after its version, in order. All in one transaction.
   private func migrate() throws {
     // No meta table yet means a new database (version 0).
     let version = (try? scalar("SELECT value FROM meta WHERE key = 'schema'")).flatMap { $0 }.flatMap { Int($0) } ?? 0
     guard version < KanDB.schemaVersion else { return }
-    try transaction { try exec(KanDB.schema) }
+    try transaction {
+      if version == 0 {
+        try exec(KanDB.schema)
+      } else {
+        for step in version + 1...KanDB.schemaVersion {
+          guard let sql = KanDB.migrations[step] else { throw DBError("no migration to schema \(step)") }
+          try exec(sql)
+        }
+      }
+      try exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '\(KanDB.schemaVersion)')")
+    }
   }
+
+  /// SQL that brings a database from version n - 1 to n. `schema` must
+  /// create the same tables directly.
+  static let migrations: [Int: String] = [:]
 
   static let schema = """
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -96,7 +112,6 @@ final class KanDB {
     CREATE INDEX IF NOT EXISTS statements_by_kind ON statements (kind, body);
     CREATE INDEX IF NOT EXISTS targets_by_url ON statement_targets (url);
 
-    INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '1');
     """
 
   // MARK: SQL helpers
