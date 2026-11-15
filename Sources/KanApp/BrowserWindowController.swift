@@ -152,6 +152,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   }
   private let crashedView = CrashedView()
   private let unresponsiveBar = UnresponsiveBar()
+  /// What plugins hear (see PluginEvents).
+  private(set) lazy var pluginEvents = PluginEvents(window: self)
   /// Time the person looks at each visit (see ActiveTime).
   private(set) lazy var activeTime = ActiveTime(window: self)
 
@@ -466,7 +468,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     updateToolbar()
     updatePageStatus()
     updateDevTools()
-    if shown !== previous { sendPluginEvent("tab.activated", ["tab": shown.id]) }
+    if shown !== previous { pluginEvents.tabActivated(shown) }
     activeTime.update()
     let tab = tabs[index]
     if tab.browser.url == "about:blank" || tab.browser.url.isEmpty {
@@ -907,7 +909,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     sidebar.update(tab.model)
     if tab === activeTab { updateToolbar() }
     saveSession()
-    reportUpdate(tab)
+    pluginEvents.tabUpdated(tab)
   }
 
   /// Record a visit when a tab's page changes (priv/design/history.md).

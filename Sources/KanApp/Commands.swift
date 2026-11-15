@@ -22,6 +22,10 @@ enum Caller {
     }
   }
 
+  /// Who is acting right now: the caller of the command being handled, or
+  /// the person (clicks, drags, menus outside a command). Main thread only.
+  nonisolated(unsafe) static var current: Caller = .human
+
   /// How a page this caller opens or navigates to came about.
   var how: History.How {
     switch self {
@@ -88,6 +92,8 @@ final class Commands {
     case .failure(let error): return reply(.failure(RPCError(error.message)))
     }
     timeout = (checked["timeout"] as? Int).map { max(0.1, Double($0) / 1000) } ?? Commands.defaultTimeout
+    Caller.current = caller
+    defer { Caller.current = .human }
     do {
       try handler.run(Call(params: checked, caller: caller, reply: reply))
     } catch let error as RPCError {

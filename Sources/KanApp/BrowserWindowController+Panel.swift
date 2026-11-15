@@ -51,30 +51,4 @@ extension BrowserWindowController {
     sidePanel.close()
     devTools.containerDidResize()
   }
-
-  /// `kan.on` events, to every plugin page that listens: the side panel and
-  /// plugin pages in tabs.
-  func sendPluginEvent(_ event: String, _ data: [String: Any]) {
-    guard let json = try? JSONSerialization.data(withJSONObject: ["event": event, "data": data]) else { return }
-    let message = String(decoding: json, as: UTF8.self)
-    if let plugin = sidePanel.plugin, Plugins.isEnabled(plugin) { sidePanel.browser?.sendPluginEvent(message) }
-    for tab in tabs {
-      guard let id = Plugins.id(of: tab.browser.url), Plugins.isEnabled(id) else { continue }
-      tab.browser.sendPluginEvent(message)
-    }
-  }
-
-  /// tab.updated with what changed since plugins last heard (Chrome's
-  /// tabs.onUpdated changeInfo).
-  func reportUpdate(_ tab: Tab) {
-    let now = (url: tab.browser.url, title: tab.browser.title, loading: tab.browser.loading)
-    var changes: [String: Any] = [:]
-    if now.url != tab.reported?.url { changes["url"] = now.url }
-    if now.title != tab.reported?.title { changes["title"] = now.title }
-    if now.loading != tab.reported?.loading { changes["loading"] = now.loading }
-    tab.reported = now
-    guard !changes.isEmpty else { return }
-    changes["tab"] = tab.id
-    sendPluginEvent("tab.updated", changes)
-  }
 }
