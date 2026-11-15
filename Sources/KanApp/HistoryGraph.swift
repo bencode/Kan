@@ -15,6 +15,31 @@ extension History {
   /// - steps from a page to itself (reloads, in-page rewrites) are dropped.
   func graph(center: String?, depth: Int, since: Int64, until: Int64?, actor: String?,
              limit: Int = 300) throws -> [String: Any] {
+    let (visits, known) = try collect(since: since, until: until, actor: actor)
+    var (nodes, edges) = build(visits, known: known)
+    let (kept, centerId, truncated) = try select(&nodes, edges: edges, center: center, depth: depth, limit: limit)
+
+    let nodeList = kept.compactMap { nodes[$0] }.sorted { ($0.first, $0.id) < ($1.first, $1.id) }
+    let edgeList = edges.filter { kept.contains($0.key.from) && kept.contains($0.key.to) }
+      .sorted { ($0.value.first, $0.key.from, $0.key.to) < ($1.value.first, $1.key.from, $1.key.to) }
+    var result: [String: Any] = [
+      "since": since, "until": until ?? Int64(Date().timeIntervalSince1970 * 1000), "truncated": truncated,
+      "nodes": nodeList.map(\.json),
+      "edges": edgeList.map { key, edge in
+        var json: [String: Any] = ["from": key.from, "to": key.to, "kind": key.kind,
+                                   "count": edge.count, "first": edge.first]
+        if let search = edge.search { json["search"] = search }
+        return json
+      },
+    ]
+    if let centerId { result["center"] = centerId }
+    return result
+  }
+
+  /// Which visits to read: those in the range (and filter), plus the visits
+  /// they were reached from (`known`), which can lie outside it.
+  private func collect(since: Int64, until: Int64?, actor: String?) throws
+    -> (visits: [GraphVisit], known: [Int64: GraphVisit]) {
     var conditions = ["v.time >= ?"]
     var values: [Any?] = [since]
     if let until { conditions.append("v.time < ?"); values.append(until) }
@@ -31,7 +56,12 @@ extension History {
       for visit in more { known[visit.id] = visit }
       missing = Set(more.filter(\.passThrough).compactMap(\.referrer)).subtracting(known.keys)
     }
+    return (visits, known)
+  }
 
+  /// Visits become pages and the steps between them, de-noised (see graph).
+  private func build(_ visits: [GraphVisit], known: [Int64: GraphVisit])
+    -> (nodes: [Int64: Node], edges: [EdgeKey: Edge]) {
     var nodes: [Int64: Node] = [:]
     var edges: [EdgeKey: Edge] = [:]
     func node(_ visit: GraphVisit) -> Node {
@@ -63,9 +93,13 @@ extension History {
       edge.search = search ?? edge.search
       edges[key] = edge
     }
+    return (nodes, edges)
+  }
 
-    // Which pages to return: around the center, nearest first, or the most
-    // recent ones; at most `limit`.
+  /// Which pages to return: around the center, nearest first, or the most
+  /// recent ones; at most `limit`. Adds the center page if it has no visit.
+  private func select(_ nodes: inout [Int64: Node], edges: [EdgeKey: Edge], center: String?, depth: Int,
+                      limit: Int) throws -> (kept: Set<Int64>, center: Int64?, truncated: Bool) {
     var keep: [Int64]
     var centerId: Int64?
     if let center {
@@ -92,24 +126,7 @@ extension History {
     } else {
       keep = nodes.values.sorted { $0.last > $1.last }.map(\.id)
     }
-    let truncated = keep.count > limit
-    let kept = Set(keep.prefix(limit))
-
-    let nodeList = kept.compactMap { nodes[$0] }.sorted { ($0.first, $0.id) < ($1.first, $1.id) }
-    let edgeList = edges.filter { kept.contains($0.key.from) && kept.contains($0.key.to) }
-      .sorted { ($0.value.first, $0.key.from, $0.key.to) < ($1.value.first, $1.key.from, $1.key.to) }
-    var result: [String: Any] = [
-      "since": since, "until": until ?? Int64(Date().timeIntervalSince1970 * 1000), "truncated": truncated,
-      "nodes": nodeList.map(\.json),
-      "edges": edgeList.map { key, edge in
-        var json: [String: Any] = ["from": key.from, "to": key.to, "kind": key.kind,
-                                   "count": edge.count, "first": edge.first]
-        if let search = edge.search { json["search"] = search }
-        return json
-      },
-    ]
-    if let centerId { result["center"] = centerId }
-    return result
+    return (Set(keep.prefix(limit)), centerId, keep.count > limit)
   }
 
   /// A visit as the graph needs it.

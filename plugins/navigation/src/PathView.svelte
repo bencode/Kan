@@ -4,7 +4,7 @@
   // led to it.
   import { tick } from "svelte";
   import { kan, type Graph, type Tab } from "./kan";
-  import { clock, duration, forest, type Page } from "./model";
+  import { clock, duration, forest, pathRows } from "./model";
   import { openPage } from "./open";
   import PageIcon from "./PageIcon.svelte";
 
@@ -47,32 +47,7 @@
     }
   }
 
-  type Row =
-    | { type: "page"; page: Page; tabEdge: boolean; search?: string }
-    | { type: "also"; page: Page; depth: number; tabEdge: boolean; key: string };
-
-  const rows = $derived.by((): Row[] => {
-    if (!graph) return [];
-    const { pages, parent, order } = forest(graph);
-    const above = (id: number) => {
-      const set = new Set<number>();
-      for (let p = parent.get(id); p; p = parent.get(p.id)) set.add(p.id);
-      return set;
-    };
-    const rows: Row[] = [];
-    for (const page of order) {
-      const edge = parent.get(page.id)?.edge;
-      rows.push({ type: "page", page, tabEdge: edge?.kind === "tab", search: edge?.search ?? page.searched });
-      // Where else the page led, other than back to where you came from.
-      const ancestors = above(page.id);
-      for (const e of page.out) {
-        const to = pages.get(e.to);
-        if (!to || e.to === page.id || parent.get(e.to)?.id === page.id || ancestors.has(e.to)) continue;
-        rows.push({ type: "also", page: to, depth: page.depth + 1, tabEdge: e.kind === "tab", key: `${page.id}>${to.id}:${e.kind}` });
-      }
-    }
-    return rows;
-  });
+  const rows = $derived(graph ? pathRows(forest(graph)) : []);
 
   const indent = (depth: number) => 8 + depth * 16;
 </script>

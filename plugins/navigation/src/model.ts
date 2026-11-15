@@ -61,6 +61,34 @@ export function forest(graph: Graph): Forest {
   return { pages, parent, order };
 }
 
+/** A row of the Path view: a page, or a link to a page shown elsewhere. */
+export type PathRow =
+  | { type: "page"; page: Page; tabEdge: boolean; search?: string }
+  | { type: "also"; page: Page; depth: number; tabEdge: boolean; key: string };
+
+/** The Path view's rows: the forest depth-first, and under each page the
+ * other pages it led to that sit elsewhere in the tree. */
+export function pathRows({ pages, parent, order }: Forest): PathRow[] {
+  const above = (id: number) => {
+    const set = new Set<number>();
+    for (let p = parent.get(id); p; p = parent.get(p.id)) set.add(p.id);
+    return set;
+  };
+  const rows: PathRow[] = [];
+  for (const page of order) {
+    const edge = parent.get(page.id)?.edge;
+    rows.push({ type: "page", page, tabEdge: edge?.kind === "tab", search: edge?.search ?? page.searched });
+    // Where else the page led, other than back to where you came from.
+    const ancestors = above(page.id);
+    for (const e of page.out) {
+      const to = pages.get(e.to);
+      if (!to || e.to === page.id || parent.get(e.to)?.id === page.id || ancestors.has(e.to)) continue;
+      rows.push({ type: "also", page: to, depth: page.depth + 1, tabEdge: e.kind === "tab", key: `${page.id}>${to.id}:${e.kind}` });
+    }
+  }
+  return rows;
+}
+
 function parse(url: string): URL | null {
   try {
     return new URL(url);
