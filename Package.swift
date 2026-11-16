@@ -6,7 +6,11 @@ import PackageDescription
 // resolves unsafe flags relative to an unspecified working directory.
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().path
 let cef = "\(root)/vendor/cef"
-let cefCxx: [CXXSetting] = [.unsafeFlags(["-I\(cef)", "-fno-rtti", "-fno-exceptions"])]
+// NDEBUG as libcef_dll_wrapper is built (Release, scripts/cef.sh): CEF's
+// headers lay classes out differently with DCHECK_IS_ON() (RefCountedThreadSafeBase
+// gains fields), so both sides must agree, or code inlined here reads fields
+// the wrapper's objects do not have.
+let cefCxx: [CXXSetting] = [.unsafeFlags(["-I\(cef)", "-fno-rtti", "-fno-exceptions", "-DNDEBUG"])]
 let cefLink: [LinkerSetting] = [
   .unsafeFlags(["-L\(cef)/build/libcef_dll_wrapper", "-lcef_dll_wrapper"]),
   .linkedLibrary("c++"),

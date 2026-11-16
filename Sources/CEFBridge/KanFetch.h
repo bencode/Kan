@@ -11,31 +11,21 @@
 
 #include <algorithm>
 #include <cstring>
-#include <functional>
 #include <mutex>
 #include <string>
 
+#include "include/base/cef_callback.h"
 #include "include/cef_parser.h"
 #include "include/cef_request.h"
 #include "include/cef_resource_handler.h"
 #include "include/cef_response.h"
 #include "include/cef_task.h"
 #include "include/cef_urlrequest.h"
+#include "include/wrapper/cef_closure_task.h"
 
 namespace kan {
 
 inline constexpr char kFetchPath[] = "/_kan/fetch";
-
-// A function to run on a CEF thread (base::Bind needs a debug wrapper build).
-class Task : public CefTask {
- public:
-  explicit Task(std::function<void()> run) : run_(std::move(run)) {}
-  void Execute() override { run_(); }
-
- private:
-  std::function<void()> run_;
-  IMPLEMENT_REFCOUNTING(Task);
-};
 
 inline std::string Lower(const CefString& s) {
   std::string out = s.ToString();
@@ -75,8 +65,7 @@ class FetchHandler : public CefResourceHandler, public CefURLRequestClient {
       std::lock_guard<std::mutex> lock(mu_);
       open_ = callback;
     }
-    CefRefPtr<FetchHandler> self(this);
-    CefPostTask(TID_UI, new Task([self, upstream] { self->Start(upstream); }));
+    CefPostTask(TID_UI, base::BindOnce(&FetchHandler::Start, CefRefPtr<FetchHandler>(this), upstream));
     handle_request = false;
     return true;
   }
@@ -152,7 +141,7 @@ class FetchHandler : public CefResourceHandler, public CefURLRequestClient {
       skip_ = {};
       open_ = nullptr;
     }
-    if (request) CefPostTask(TID_UI, new Task([request] { request->Cancel(); }));
+    if (request) CefPostTask(TID_UI, base::BindOnce(&CefURLRequest::Cancel, request));
   }
 
   void OnDownloadProgress(CefRefPtr<CefURLRequest> request, int64_t, int64_t) override { Arrived(request, nullptr, 0); }
