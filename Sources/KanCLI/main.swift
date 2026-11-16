@@ -106,7 +106,7 @@ if args.isEmpty || ["help", "-h", "--help"].contains(args[0]) {
   // The whole command table as JSON, as `kan app commands` returns it, but
   // without a running Kan (the plugin client is generated from it).
   if args.count == 2, args[1] == "--json" {
-    print(String(decoding: KanRPC.encode(CommandTable.json), as: UTF8.self))
+    printJSON(CommandTable.json)  // sorted keys: the generated copy stays stable
     exit(0)
   }
   switch args.count {
