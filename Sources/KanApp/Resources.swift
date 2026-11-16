@@ -73,10 +73,7 @@ extension History {
   func classify(page: Int64, url: String) throws {
     guard let (origin, _) = ResourceRule.split(url) else { return }
     let total = try pageCount(under: origin)
-    if total >= 2, total & (total - 1) == 0 {
-      try db.transaction { try classify(pagesUnder: origin) }
-      return
-    }
+    if total >= 2, total & (total - 1) == 0 { return try classify(site: origin) }
     guard let resource = try ResourceRule.resource(of: url, total: total, count: pageCount(under:)) else { return }
     try db.transaction {
       let id = try upsertResource(resource)
@@ -90,18 +87,11 @@ extension History {
     }
   }
 
-  /// Class every page again (a new rule, an import), one transaction per
-  /// site so recording visits meanwhile never waits long. Tens of thousands
-  /// of pages: run it on its own connection.
+  /// Class every page again (a new rule, an import), site by site. Tens of
+  /// thousands of pages: run it on its own connection.
   func classifyAll() throws {
-    let rows = try db.prepare("SELECT id, url FROM pages").bind([]).rows()
-    var sites: [String: [(id: Int64, url: String)]] = [:]
-    for row in rows {
-      guard let id = row["id"] as? Int64, let url = row["url"] as? String,
-            let (origin, _) = ResourceRule.split(url) else { continue }
-      sites[origin, default: []].append((id, url))
-    }
-    for (_, pages) in sites { try db.transaction { try classify(pages) } }
+    let urls = try db.prepare("SELECT url FROM pages").bind([]).rows().compactMap { $0["url"] as? String }
+    for origin in Set(urls.compactMap { ResourceRule.split($0)?.origin }) { try classify(site: origin) }
     try db.transaction {
       try deleteOrphans()
       try db.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('resource_rule', '\(ResourceRule.version)')")
@@ -114,36 +104,95 @@ extension History {
     return stored != ResourceRule.version
   }
 
-  /// Class the pages of one site again. Inside a transaction.
-  private func classify(pagesUnder origin: String) throws {
+  /// One site's pages as read, what they are part of then, and its version:
+  /// its page count and latest page id.
+  private struct Site {
+    let origin: String
+    let pages: [(id: Int64, url: String)]
+    let links: [Int64: String]
+    let version: Version
+  }
+
+  private typealias Version = (pages: Int64, last: Int64)
+
+  /// Class one site's pages again: read, compute, then write only what
+  /// changed in a short transaction, if the site is still as read (an
+  /// optimistic lock; on a change, start over). Recording visits meanwhile
+  /// never waits on the reading or the computing.
+  private func classify(site origin: String) throws {
+    for _ in 0..<3 {
+      let site = try read(site: origin)
+      if try write(site, Self.plan(site.pages)) { return }
+    }
+    NSLog("[kan] history: resources: \(origin) kept changing; classed later")
+  }
+
+  private func read(site origin: String) throws -> Site {
     let (sql, values) = Self.under(origin)
     let pages = try db.prepare("SELECT id, url FROM pages WHERE \(sql)").bind(values).rows()
       .compactMap { row in (row["id"] as? Int64).flatMap { id in (row["url"] as? String).map { (id: id, url: $0) } } }
-    try classify(pages)
-    try deleteOrphans()
+    var links: [Int64: String] = [:]
+    for row in try db.prepare("""
+      SELECT pr.page_id, r.url FROM page_resources pr JOIN resources r ON r.id = pr.resource_id
+      WHERE pr.page_id IN (SELECT id FROM pages WHERE \(sql))
+      """).bind(values).rows() {
+      if let id = row["page_id"] as? Int64, let url = row["url"] as? String { links[id] = url }
+    }
+    return Site(origin: origin, pages: pages, links: links, version: try version(of: origin))
   }
 
-  /// Class one site's pages, counting prefixes in memory.
-  private func classify(_ pages: [(id: Int64, url: String)]) throws {
+  private func version(of origin: String) throws -> Version {
+    let (sql, values) = Self.under(origin)
+    let row = try db.prepare("SELECT COUNT(*) AS n, MAX(id) AS last FROM pages WHERE \(sql)").bind(values).rows().first
+    return (row?["n"] as? Int64 ?? 0, row?["last"] as? Int64 ?? 0)
+  }
+
+  /// Where each of a site's pages goes, counting prefixes in memory. A
+  /// resource only one page goes to is that page, not a resource.
+  private static func plan(_ pages: [(id: Int64, url: String)]) -> [Int64: String] {
     var counts: [String: Int] = [:]
     for page in pages {
       guard let (origin, segments) = ResourceRule.split(page.url) else { continue }
       for n in 0...segments.count { counts[n == 0 ? origin : ResourceRule.prefix(origin, segments, n), default: 0] += 1 }
     }
-    let unlink = try db.prepare("DELETE FROM page_resources WHERE page_id = ?")
-    let link = try db.prepare("INSERT OR IGNORE INTO page_resources (page_id, resource_id) VALUES (?, ?)")
-    // Where each page goes; a resource only one page goes to is that page.
     var members: [String: [Int64]] = [:]
     for page in pages {
-      try unlink.bind([page.id]).run()
       guard let resource = ResourceRule.resource(of: page.url, total: pages.count, count: { counts[$0] ?? 0 })
       else { continue }
       members[resource, default: []].append(page.id)
     }
-    for (resource, ids) in members where ids.count > 1 {
-      let id = try upsertResource(resource)
-      for page in ids { try link.bind([page, id]).run() }
+    var plan: [Int64: String] = [:]
+    for (resource, ids) in members where ids.count > 1 { for id in ids { plan[id] = resource } }
+    return plan
+  }
+
+  /// Apply the plan's differences, unless the site changed since it was
+  /// read; false then.
+  private func write(_ site: Site, _ plan: [Int64: String]) throws -> Bool {
+    let moved = site.pages.map(\.id).filter { plan[$0] != site.links[$0] }
+    var current = true
+    try db.transaction {
+      guard try version(of: site.origin) == site.version else { current = false; return }
+      guard !moved.isEmpty else { return }
+      let unlink = try db.prepare("DELETE FROM page_resources WHERE page_id = ?")
+      let link = try db.prepare("INSERT OR IGNORE INTO page_resources (page_id, resource_id) VALUES (?, ?)")
+      var ids: [String: Int64] = [:]
+      for page in moved {
+        try unlink.bind([page]).run()
+        guard let resource = plan[page] else { continue }
+        let id = try ids[resource] ?? upsertResource(resource)
+        ids[resource] = id
+        try link.bind([page, id]).run()
+      }
+      // Resources the moved pages left, if none remain.
+      let left = Set(moved.compactMap { site.links[$0] })
+      guard !left.isEmpty else { return }
+      try db.prepare("""
+        DELETE FROM resources WHERE url IN (\(left.map { _ in "?" }.joined(separator: ",")))
+          AND NOT EXISTS (SELECT 1 FROM page_resources pr WHERE pr.resource_id = resources.id)
+        """).bind(Array(left)).run()
     }
+    return current
   }
 
   /// The resource at `url`, made if new.
