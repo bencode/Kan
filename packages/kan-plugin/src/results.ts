@@ -1,5 +1,5 @@
 import type {
-  AppInfo, Graph, Group, PageText, PanelState, PanelToggled, PluginInfo, Tab, TimeReport, Visit,
+  AppInfo, Graph, Group, PageText, PanelState, PanelToggled, PluginInfo, Resource, Tab, TimeReport, Visit,
 } from "./types.js";
 
 /** Result types by command; commands not listed return unknown. */
@@ -14,6 +14,7 @@ export type Results = {
   "history.search": Visit[];
   "history.graph": Graph;
   "history.time": TimeReport;
+  "history.resources": Resource[];
   "panel.open": PanelState;
   "panel.close": PanelState;
   "panel.toggle": PanelToggled;

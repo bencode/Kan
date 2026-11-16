@@ -74,11 +74,15 @@ kan group create 3,5 --name Research --color blue   # tab groups, as in Chrome
 kan group list                   # also add, remove, rename, color, collapse, expand, ungroup, close
 kan history search rust --by agent   # visits opened by agents (--limit N)
 kan history graph --tab 3        # how today's pages led to each other, around this tab's page, and back to where its trail began
-kan history time --per host      # where today's time went, by site (or by page)
+kan history time --per host      # where today's time went, by site (or by page, or by resource)
+kan history resources --tab 3    # what this tab's page is part of: its repository, workspace, project
+kan history search --resource 415 --until $(date -v0H -v0M -v0S +%s000)   # that resource's visits before today
 kan history import               # import Chrome's history (again: adds only new visits)
 kan cdp call Network.getCookies  # any Chrome DevTools Protocol method
 kan app key cmd+shift+t          # press any Kan shortcut, as a keyboard would
 ```
+
+A resource is what pages are part of, found from addresses: the path's first two segments, one more while that prefix holds over 80% of the site's pages (the person's own pages, so it adapts as history grows); a page can be part of several. Kan classes a page when it is first recorded and a whole site again whenever its page count reaches a power of two.
 
 `history graph` costs what it returns, not what history holds: around a page it walks from that page's visits along indexes (at most 300 pages), and without one it reads at most the latest 5,000 visits of the range.
 

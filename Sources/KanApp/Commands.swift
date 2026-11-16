@@ -418,7 +418,8 @@ final class Commands {
     on("history.search") { [unowned self] call in
       let history = try self.history()
       call.reply(.success(try history.search(
-        query: call.string("query"), actor: call.string("by"), how: call.string("how"),
+        query: call.string("query"), url: call.string("url"), resource: call.int("resource").map(Int64.init),
+        actor: call.string("by"), how: call.string("how"),
         since: call.int("since").map(Int64.init), until: call.int("until").map(Int64.init),
         limit: call.int("limit") ?? 50)))
     }
@@ -433,24 +434,41 @@ final class Commands {
       var graph = try history.graph(center: center, depth: call.int("depth") ?? 2,
                                     since: call.int("since").map(Int64.init) ?? today,
                                     until: call.int("until").map(Int64.init), actor: call.string("by"))
-      // Pages already open, so a view or agent can show the tab instead.
-      graph["nodes"] = (graph["nodes"] as? [[String: Any]] ?? []).map { node in
+      // Pages already open, so a view or agent can show the tab instead,
+      // and what each page is part of.
+      let nodes = graph["nodes"] as? [[String: Any]] ?? []
+      let resources = try history.resources(ofPages: nodes.compactMap { $0["id"] as? Int64 })
+      graph["nodes"] = nodes.map { node in
         var node = node
         node["tabs"] = window.tabs.filter { $0.browser.url == node["url"] as? String }.map(\.id)
+        node["resources"] = (node["id"] as? Int64).flatMap { resources[$0] } ?? []
         return node
       }
       call.reply(.success(graph))
     }
     on("history.time") { [unowned self] call in
       let history = try self.history()
-      let per = call.string("per") ?? "page"
-      guard ["page", "host"].contains(per) else { throw RPCError("--per is page or host, not \"\(per)\"") }
+      let name = call.string("per") ?? "page"
+      guard let per = History.TimePer(rawValue: name) else {
+        throw RPCError("--per is page, host or resource, not \"\(name)\"")
+      }
       let limit = call.int("limit") ?? 20
       guard limit > 0 else { throw RPCError("--limit must be at least 1") }
       let today = Int64(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970 * 1000)
       call.reply(.success(try history.time(since: call.int("since").map(Int64.init) ?? today,
                                            until: call.int("until").map(Int64.init), actor: call.string("by"),
-                                           perHost: per == "host", limit: limit)))
+                                           per: per, limit: limit)))
+    }
+    on("history.resources") { [unowned self] call in
+      let history = try self.history()
+      var url = call.string("url")
+      if call.int("tab") != nil {
+        guard url == nil else { throw RPCError("give --url or --tab, not both") }
+        url = try target(call).browser.url
+      }
+      call.reply(.success(try history.listResources(
+        query: call.string("query"), url: url,
+        since: call.int("since").map(Int64.init), limit: call.int("limit") ?? 50)))
     }
     on("history.delete") { [unowned self] call in
       let history = try self.history()

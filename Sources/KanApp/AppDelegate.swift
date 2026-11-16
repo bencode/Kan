@@ -16,7 +16,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
   func applicationDidFinishLaunching(_ notification: Notification) {
     window = BrowserWindowController()
     do {
-      window.history = try History(db: KanDB())
+      let history = try History(db: KanDB())
+      window.history = history
+      // Pages recorded before resources, or under another rule: class them
+      // in the background, on a connection of its own.
+      if history.classesAreStale() {
+        let path = history.db.path
+        DispatchQueue.global(qos: .utility).async {
+          do { try History(db: KanDB(path: path)).classifyAll() } catch { NSLog("[kan] history: resources: \(error)") }
+        }
+      }
     } catch {
       NSLog("[kan] history unavailable: \(error)")
     }

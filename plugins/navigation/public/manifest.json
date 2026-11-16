@@ -1,7 +1,7 @@
 {
   "name": "Navigation",
-  "version": "0.2.0",
-  "description": "How you got to the page you are on, and where today's time went",
+  "version": "0.3.0",
+  "description": "How you got to the page you are on, where today's time went, and when you were here before",
   "icon": "icon.svg",
   "side_panel": {
     "default_path": "panel.html"

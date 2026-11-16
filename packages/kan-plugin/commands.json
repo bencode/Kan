@@ -715,6 +715,20 @@
         "type": "string"
       },
       {
+        "name": "url",
+        "positional": false,
+        "required": false,
+        "summary": "only visits to this page",
+        "type": "string"
+      },
+      {
+        "name": "resource",
+        "positional": false,
+        "required": false,
+        "summary": "only visits to pages of this resource (id, from history resources)",
+        "type": "int"
+      },
+      {
         "name": "by",
         "positional": false,
         "required": false,
@@ -823,7 +837,7 @@
         "name": "per",
         "positional": false,
         "required": false,
-        "summary": "page or host (default page)",
+        "summary": "page, host or resource (default page)",
         "type": "string"
       },
       {
@@ -843,6 +857,48 @@
     ],
     "summary": "where time went: pages or sites by time actively looked at (Kan in front, the page visible, the person present), most first",
     "title": "History Time"
+  },
+  {
+    "name": "history.resources",
+    "params": [
+      {
+        "name": "query",
+        "positional": true,
+        "required": false,
+        "summary": "words in the address or title",
+        "type": "string"
+      },
+      {
+        "name": "url",
+        "positional": false,
+        "required": false,
+        "summary": "the resources this page is part of",
+        "type": "string"
+      },
+      {
+        "name": "tab",
+        "positional": false,
+        "required": false,
+        "summary": "the resources of the page this tab shows",
+        "type": "int"
+      },
+      {
+        "name": "since",
+        "positional": false,
+        "required": false,
+        "summary": "last visited from this time (Unix ms)",
+        "type": "int"
+      },
+      {
+        "name": "limit",
+        "positional": false,
+        "required": false,
+        "summary": "at most this many (default 50)",
+        "type": "int"
+      }
+    ],
+    "summary": "what pages are part of (a repository, a workspace, a project), found from addresses: by latest visit, with page and visit counts",
+    "title": "History Resources"
   },
   {
     "name": "history.delete",

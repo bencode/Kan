@@ -152,6 +152,20 @@ export function clock(ms: number): string {
   return `${date.toLocaleDateString([], { month: "short", day: "numeric" })} ${hm}`;
 }
 
+/** "Today", "Yesterday", "Thu, Oct 12", or "Oct 12, 2025" for another year. */
+export function day(ms: number): string {
+  const date = new Date(ms);
+  const now = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(now.getDate() - 1);
+  if (date.toDateString() === now.toDateString()) return "Today";
+  if (date.toDateString() === yesterday.toDateString()) return "Yesterday";
+  if (date.getFullYear() !== now.getFullYear()) {
+    return date.toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
+  }
+  return date.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+}
+
 /** "45 s", "12 min", "3 h 5 min". */
 export function duration(ms: number): string {
   const s = Math.round(ms / 1000);

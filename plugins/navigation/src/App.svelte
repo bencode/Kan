@@ -1,16 +1,19 @@
 <script lang="ts">
-  // Two views of where you have been, beside the page: Path (how you got to
-  // the page you are on) and Time (where today's time went). Both follow the
-  // tab the person sees.
+  // Three views of where you have been, beside the page: Path (how you got to
+  // the page you are on), Time (where today's time went) and Recall (the
+  // earlier days you were at this page, or what it is part of). All follow
+  // the tab the person sees.
   import type { Tab } from "@kan/plugin";
   import { kan } from "./client";
   import PathView from "./PathView.svelte";
+  import RecallView from "./RecallView.svelte";
   import TimeView from "./TimeView.svelte";
 
-  type View = "path" | "time";
+  type View = "path" | "time" | "recall";
   const views: { id: View; name: string }[] = [
     { id: "path", name: "Path" },
     { id: "time", name: "Time" },
+    { id: "recall", name: "Recall" },
   ];
 
   let view = $state<View>(remembered());
@@ -22,7 +25,8 @@
 
   function remembered(): View {
     try {
-      return localStorage.getItem("view") === "time" ? "time" : "path";
+      const saved = localStorage.getItem("view");
+      return views.some(v => v.id === saved) ? (saved as View) : "path";
     } catch {
       return "path";
     }
@@ -80,9 +84,11 @@
   {#if error}
     <p class="empty">{error}</p>
   {:else if view === "path"}
-    <PathView {tab} {changes} />
-  {:else}
+    <PathView {tab} {changes} onRecall={() => choose("recall")} />
+  {:else if view === "time"}
     <TimeView {tab} {changes} />
+  {:else}
+    <RecallView {tab} {changes} />
   {/if}
 </main>
 

@@ -28,6 +28,23 @@ export type Group = {
   tabs: number[];
 };
 
+/** What pages are part of (a repository, a workspace, a project), as Kan
+ * finds it from addresses. A page can be part of several. */
+export type ResourceRef = {
+  id: number;
+  /** The address the resource's pages are at or under. */
+  url: string;
+  /** The title of the page at that address, else its path. */
+  title: string;
+};
+
+/** A resource in history.resources, with counts over its pages. */
+export type Resource = ResourceRef & {
+  pages: number;
+  visits: number;
+  last_visit?: number;
+};
+
 /** A visit in history.search. */
 export type Visit = {
   id: number;
@@ -41,9 +58,12 @@ export type Visit = {
   source: string;
   tab?: number;
   from_visit?: number;
+  /** The visit in the tab that opened this one's tab. */
+  opener_visit?: number;
   search?: string;
   /** Time actively looked at, when Kan timed it. */
   active_ms?: number;
+  resources: ResourceRef[];
 };
 
 /** A page in history.graph. */
@@ -61,6 +81,7 @@ export type GraphNode = {
   active_ms?: number;
   /** Tabs showing the page now. */
   tabs: number[];
+  resources: ResourceRef[];
 };
 
 /** One page leading to another: a link in the same tab, or a new tab. */
@@ -87,6 +108,7 @@ export type TimeItem = {
   url?: string;
   title?: string;
   host?: string;
+  resource?: ResourceRef;
   active_ms: number;
   visits: number;
 };

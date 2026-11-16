@@ -6,10 +6,12 @@ import SQLite3
 ///
 /// Kan keeps connections, not content (priv/design/data-model.md): `pages`
 /// holds one row per URL, `visits` one row per visit with how it happened and
-/// who opened it, and `statements` holds what people and agents say about
-/// pages (tags for now). Times are Unix milliseconds.
+/// who opened it, `resources` what pages are part of (a repository, a
+/// project; `page_resources` links them, many to many), and `statements`
+/// holds what people and agents say about pages (tags for now). Times are
+/// Unix milliseconds.
 final class KanDB {
-  static let schemaVersion = 3
+  static let schemaVersion = 4
 
   let path: String
   private(set) var handle: OpaquePointer?
@@ -58,6 +60,20 @@ final class KanDB {
     3: """
       CREATE INDEX IF NOT EXISTS visits_by_from ON visits (from_visit) WHERE from_visit IS NOT NULL;
       CREATE INDEX IF NOT EXISTS visits_by_opener ON visits (opener_visit) WHERE opener_visit IS NOT NULL;
+      """,
+    // What pages are part of (Resources.swift); filled in the background
+    // when Kan opens the database (History.classifyAll).
+    4: """
+      CREATE TABLE IF NOT EXISTS resources (
+        id     INTEGER PRIMARY KEY,
+        url    TEXT NOT NULL UNIQUE
+      );
+      CREATE TABLE IF NOT EXISTS page_resources (
+        page_id      INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+        resource_id  INTEGER NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
+        PRIMARY KEY (page_id, resource_id)
+      ) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS page_resources_by_resource ON page_resources (resource_id, page_id);
       """,
   ]
 
@@ -124,6 +140,17 @@ final class KanDB {
     );
     CREATE INDEX IF NOT EXISTS statements_by_kind ON statements (kind, body);
     CREATE INDEX IF NOT EXISTS targets_by_url ON statement_targets (url);
+
+    CREATE TABLE IF NOT EXISTS resources (
+      id     INTEGER PRIMARY KEY,
+      url    TEXT NOT NULL UNIQUE
+    );
+    CREATE TABLE IF NOT EXISTS page_resources (
+      page_id      INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+      resource_id  INTEGER NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
+      PRIMARY KEY (page_id, resource_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS page_resources_by_resource ON page_resources (resource_id, page_id);
 
     """
 
@@ -265,7 +292,7 @@ final class History {
     self.db = db
     // The title arrives later (setTitle); a known page keeps its old one meanwhile.
     upsertPage = try db.prepare("""
-      INSERT INTO pages (url) VALUES (?1) ON CONFLICT (url) DO UPDATE SET url = url RETURNING id
+      INSERT INTO pages (url) VALUES (?1) ON CONFLICT (url) DO UPDATE SET url = url RETURNING id, visit_count
       """)
     insertVisit = try db.prepare("""
       INSERT INTO visits (page_id, time, actor, how, from_visit, opener_visit, search, tab, source)
@@ -311,11 +338,16 @@ final class History {
     let ms = Int64(time.timeIntervalSince1970 * 1000)
     do {
       var visit: Int64 = 0
+      var newPage: Int64?
       try db.transaction {
-        guard let page = try upsertPage.bind([url]).rows().first?["id"] as? Int64 else { return }
+        guard let row = try upsertPage.bind([url]).rows().first, let page = row["id"] as? Int64 else { return }
+        if row["visit_count"] as? Int64 == 0 { newPage = page }
         visit = try insertVisit.bind([page, ms, actor, how.rawValue, fromVisit, openerVisit,
                                       History.searchTerms(in: url), tab]).run()
         try updateCounts.bind([page, how == .typed ? 1 : 0, ms]).run()
+      }
+      if let newPage {
+        do { try classify(page: newPage, url: url) } catch { NSLog("[kan] history: resources: \(error)") }
       }
       return visit
     } catch {
@@ -348,23 +380,29 @@ final class History {
     do { try addActiveTime.bind([visit, ms]).run() } catch { NSLog("[kan] history: \(error)") }
   }
 
-  /// Where time went in `[since, until)`: pages, or sites with `perHost`,
+  /// What `history.time` sums by.
+  enum TimePer: String { case page, host, resource }
+
+  /// Where time went in `[since, until)`: per page, site or resource,
   /// by time actively looked at, most first. Only visits Kan timed count.
-  func time(since: Int64, until: Int64?, actor: String?, perHost: Bool, limit: Int) throws -> [String: Any] {
+  func time(since: Int64, until: Int64?, actor: String?, per: TimePer, limit: Int) throws -> [String: Any] {
     var conditions = ["v.time >= ?", "v.active_ms > 0"]
     var values: [Any?] = [since]
     if let until { conditions.append("v.time < ?"); values.append(until) }
     History.filter(actor: actor, &conditions, &values)
     let sql = """
-      SELECT p.url, p.title, SUM(v.active_ms) AS active_ms, COUNT(*) AS visits
+      SELECT p.id, p.url, p.title, SUM(v.active_ms) AS active_ms, COUNT(*) AS visits
       FROM visits v JOIN pages p ON p.id = v.page_id
       WHERE \(conditions.joined(separator: " AND "))
       GROUP BY p.id ORDER BY active_ms DESC
       """
     let pages = try db.prepare(sql).bind(values).rows()
     let total = pages.reduce(Int64(0)) { $0 + ($1["active_ms"] as? Int64 ?? 0) }
-    var items = pages
-    if perHost {
+    var items = pages.map { page in page.filter { $0.key != "id" } }
+    switch per {
+    case .page:
+      break
+    case .host:
       var sites: [String: (ms: Int64, visits: Int64)] = [:]
       for page in pages {
         let url = page["url"] as? String ?? ""
@@ -374,6 +412,20 @@ final class History {
       }
       items = sites.sorted { $0.value.ms > $1.value.ms }
         .map { ["host": $0.key, "active_ms": $0.value.ms, "visits": $0.value.visits] }
+    case .resource:
+      // A page counts toward each resource it is part of; pages of none are left out.
+      let of = try resources(ofPages: pages.compactMap { $0["id"] as? Int64 })
+      var sums: [Int64: (resource: [String: Any], ms: Int64, visits: Int64)] = [:]
+      for page in pages {
+        guard let id = page["id"] as? Int64 else { continue }
+        for resource in of[id] ?? [] {
+          guard let rid = resource["id"] as? Int64 else { continue }
+          sums[rid, default: (resource, 0, 0)].ms += page["active_ms"] as? Int64 ?? 0
+          sums[rid, default: (resource, 0, 0)].visits += page["visits"] as? Int64 ?? 0
+        }
+      }
+      items = sums.values.sorted { $0.ms > $1.ms }
+        .map { ["resource": $0.resource, "active_ms": $0.ms, "visits": $0.visits] }
     }
     var result: [String: Any] = ["since": since, "total_ms": total, "items": Array(items.prefix(limit))]
     if let until { result["until"] = until }
@@ -383,8 +435,8 @@ final class History {
   /// Visits, newest first. `query` matches title or URL (any language; 1–2
   /// characters fall back to a substring scan). Filters by actor, how and
   /// time range when given.
-  func search(query: String?, actor: String?, how: String?, since: Int64?, until: Int64?,
-              limit: Int) throws -> [[String: Any]] {
+  func search(query: String?, url: String? = nil, resource: Int64? = nil, actor: String?, how: String?,
+              since: Int64?, until: Int64?, limit: Int) throws -> [[String: Any]] {
     var conditions: [String] = []
     var values: [Any?] = []
     if let query, !query.isEmpty {
@@ -396,17 +448,29 @@ final class History {
         values += ["%\(query)%", "%\(query)%"]
       }
     }
+    if let url { conditions.append("p.url = ?"); values.append(url) }
+    if let resource {
+      conditions.append("v.page_id IN (SELECT page_id FROM page_resources WHERE resource_id = ?)")
+      values.append(resource)
+    }
     History.filter(actor: actor, &conditions, &values)
     if let how { conditions.append("v.how = ?"); values.append(how) }
     if let since { conditions.append("v.time >= ?"); values.append(since) }
     if let until { conditions.append("v.time < ?"); values.append(until) }
     let sql = """
-      SELECT v.id, v.time, p.url, p.title, v.actor, v.how, v.search, v.source, v.from_visit, v.tab, v.active_ms
+      SELECT v.id, v.page_id, v.time, p.url, p.title, v.actor, v.how, v.search, v.source, v.from_visit,
+             v.opener_visit, v.tab, v.active_ms
       FROM visits v JOIN pages p ON p.id = v.page_id
       \(conditions.isEmpty ? "" : "WHERE " + conditions.joined(separator: " AND "))
       ORDER BY v.time DESC LIMIT ?
       """
-    return try db.prepare(sql).bind(values + [limit]).rows()
+    var rows = try db.prepare(sql).bind(values + [limit]).rows()
+    let resources = try self.resources(ofPages: rows.compactMap { $0["page_id"] as? Int64 })
+    for i in rows.indices {
+      guard let page = rows[i].removeValue(forKey: "page_id") as? Int64 else { continue }
+      rows[i]["resources"] = resources[page] ?? []
+    }
+    return rows
   }
 
   /// `--by`: human, agent (any agent) or agent:<name>.
@@ -462,7 +526,9 @@ final class History {
   @discardableResult
   func delete(url: String) throws -> Bool {
     try db.prepare("DELETE FROM pages WHERE url = ?").bind([url]).run()
-    return sqlite3_changes(db.handle) > 0
+    let deleted = sqlite3_changes(db.handle) > 0
+    if deleted { try deleteOrphans() }
+    return deleted
   }
 
   /// Page and visit totals per source.

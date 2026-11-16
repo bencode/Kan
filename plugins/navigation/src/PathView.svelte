@@ -5,13 +5,17 @@
   import { tick } from "svelte";
   import type { Graph, Tab } from "@kan/plugin";
   import { kan } from "./client";
-  import { clock, duration, forest, pathRows } from "./model";
+  import { clock, day, duration, forest, pathRows } from "./model";
   import { openPage } from "./open";
   import PageIcon from "./PageIcon.svelte";
+  import { lastSeen, startOfDay } from "./recall";
 
-  let { tab, changes }: { tab: Tab | null; changes: number } = $props();
+  let { tab, changes, onRecall }: { tab: Tab | null; changes: number; onRecall: () => void } = $props();
 
   let graph = $state<Graph | null>(null);
+  /** When the page, or what it is part of, was last visited before today. */
+  let before = $state<Awaited<ReturnType<typeof lastSeen>>>(null);
+  let seenFor = "";
   let message = $state("");
   let list: HTMLElement | undefined = $state();
   /** Pages whose hidden children the person asked to see. */
@@ -27,7 +31,19 @@
 
   async function load(tab: Tab | null) {
     const id = ++latest;
-    if (!tab || !/^(https?|file):/.test(tab.url)) return show(id, null, "Open a page to see how you got here.");
+    if (!tab || !/^(https?|file):/.test(tab.url)) {
+      before = null;
+      return show(id, null, "Open a page to see how you got here.");
+    }
+    // Another page: its hint is not the last one's.
+    if (tab.url !== seenFor) before = null;
+    seenFor = tab.url;
+    void lastSeen(tab.url, startOfDay(Date.now())).then(
+      seen => { if (id === latest) before = seen; },
+      e => {
+        console.error("[navigation] last seen:", e);
+        if (id === latest) before = null;
+      });
     try {
       show(id, await kan.history.graph({ tab: tab.id }), "");
     } catch (e) {
@@ -106,6 +122,16 @@
           {row.tabEdge ? "↗" : "→"} also {row.page.label}
         </button>
       {/if}
+      {#if row.type === "page" && row.page.id === graph.center && before}
+        <button
+          class="also recall"
+          style:padding-left="{indent(row.page.depth) + 12}px"
+          title="See the earlier days in Recall"
+          onclick={onRecall}
+        >
+          ↺ {before.same ? "Here before" : before.resource?.title} · {day(before.time)}
+        </button>
+      {/if}
     {/each}
   </div>
   {#if graph.truncated}<p class="note">Only the nearest pages are shown.</p>{/if}
@@ -114,4 +140,5 @@
 <style>
   .transit { opacity: 0.55; font-size: 12px; }
   .fold { font-style: italic; }
+  .recall { color: var(--accent); }
 </style>

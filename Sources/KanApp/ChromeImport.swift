@@ -145,6 +145,8 @@ enum ChromeImport {
         """).bind([source]).run()
     }
     result.pages = pageIDs.count
+    // New pages change what sites' pages are part of: class them all again.
+    try History(db: db).classifyAll()
     return result
   }
 }
