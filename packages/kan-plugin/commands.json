@@ -1032,6 +1032,125 @@
     "title": "Import Chrome History"
   },
   {
+    "name": "statement.add",
+    "params": [
+      {
+        "name": "kind",
+        "positional": true,
+        "required": true,
+        "summary": "lowercase words joined by dots, e.g. marks.layer",
+        "type": "string"
+      },
+      {
+        "name": "body",
+        "positional": true,
+        "required": true,
+        "summary": "JSON object",
+        "type": "json"
+      },
+      {
+        "name": "url",
+        "positional": false,
+        "required": false,
+        "summary": "the page (default: the page --tab or the user's tab shows)",
+        "type": "string"
+      },
+      {
+        "name": "tab",
+        "positional": false,
+        "required": false,
+        "summary": "tab id (default: the tab the user sees)",
+        "type": "int"
+      },
+      {
+        "name": "anchor",
+        "positional": false,
+        "required": false,
+        "summary": "where on the page, as a JSON object (the kind's own shape)",
+        "type": "json"
+      }
+    ],
+    "summary": "say something about a page: a kind you name (e.g. marks.layer) and a JSON body whose shape that kind's plugin defines; Kan records who and when, and tells plugins (statement.changed)",
+    "title": "Add Statement"
+  },
+  {
+    "name": "statement.list",
+    "params": [
+      {
+        "name": "kind",
+        "positional": false,
+        "required": false,
+        "summary": "only this kind",
+        "type": "string"
+      },
+      {
+        "name": "url",
+        "positional": false,
+        "required": false,
+        "summary": "only about this page (its #fragment ignored)",
+        "type": "string"
+      },
+      {
+        "name": "tab",
+        "positional": false,
+        "required": false,
+        "summary": "only about the page this tab shows",
+        "type": "int"
+      },
+      {
+        "name": "by",
+        "positional": false,
+        "required": false,
+        "summary": "human, agent, agent:<name> or plugin:<id>",
+        "type": "string"
+      },
+      {
+        "name": "limit",
+        "positional": false,
+        "required": false,
+        "summary": "at most this many (default 100)",
+        "type": "int"
+      }
+    ],
+    "summary": "what was said, newest first, with author, time and targets",
+    "title": "List Statements"
+  },
+  {
+    "name": "statement.update",
+    "params": [
+      {
+        "name": "id",
+        "positional": true,
+        "required": true,
+        "summary": "statement id",
+        "type": "int"
+      },
+      {
+        "name": "body",
+        "positional": true,
+        "required": true,
+        "summary": "JSON object",
+        "type": "json"
+      }
+    ],
+    "summary": "replace a statement's body; its author, time and page stay",
+    "title": "Update Statement"
+  },
+  {
+    "name": "statement.delete",
+    "params": [
+      {
+        "name": "id",
+        "positional": true,
+        "required": true,
+        "summary": "statement id",
+        "type": "int"
+      }
+    ],
+    "summary": "delete a statement",
+    "title": "Delete Statement"
+  },
+  {
     "name": "omnibox.suggest",
     "params": [
       {

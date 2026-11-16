@@ -1,7 +1,9 @@
 // Type checks for the generated client (tsc only, never run). Correct calls
 // must compile; each @ts-expect-error line must fail to compile.
 
-import { createClient, type Background, type Graph, type Tab, type Transport, type BrowserWindow } from "../src/index.js";
+import {
+  createClient, type Background, type Graph, type Statement, type Tab, type Transport, type BrowserWindow,
+} from "../src/index.js";
 
 const transport: Transport = { call: async () => null };
 const kan = createClient({ transport });
@@ -23,7 +25,12 @@ export async function correct() {
   const here: Tab[] = await kan.tab.list({ window: info.window });
   const off = kan.on("tab.updated", e => { const url: string | undefined = e.url; void url; });
   off();
-  return { graph, open, any, viaCall, here };
+  const said: Statement = await kan.statement.add({ kind: "marks.layer", body: { marks: [] }, tab: tabs[0].id });
+  const layers: Statement[] = await kan.statement.list({ kind: "marks.layer", url: said.targets[0].url });
+  await kan.statement.update({ id: said.id, body: { marks: [] } });
+  const offSaid = kan.on("statement.changed", e => { const urls: string[] = e.urls; void urls; });
+  offSaid();
+  return { graph, open, any, viaCall, here, layers };
 }
 
 export async function wrong() {
@@ -54,6 +61,11 @@ export const background = (async (event, kan) => {
   } else if (event.type === "tab.grouped") {
     const by: string = event.by;
     void by;
+  }
+  if (event.type === "statement.changed") {
+    const change: "added" | "updated" | "deleted" = event.change;
+    void change;
+    return;
   }
   const groups = await kan.group.list();
   if (groups.length) await kan.group.add({ group: groups[0].id, tabs: [event.tab.id] });

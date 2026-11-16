@@ -9,6 +9,7 @@
 // so ask Kan (kan.tab.list(), kan.history.…) for what you need.
 
 import type { Client } from "./index.js";
+import type { StatementChanged } from "./events.js";
 import type { Tab } from "./types.js";
 
 /** A tab opened (not one restored with the session). */
@@ -42,7 +43,22 @@ export type TabGroupedEvent = {
   by: string;
 };
 
-export type BackgroundEvent = TabCreatedEvent | TabUpdatedEvent | TabGroupedEvent;
+/** A tab's page finished loading, reloads included (Chrome's tabs.onUpdated
+ * status "complete"). */
+export type TabLoadedEvent = {
+  type: "tab.loaded";
+  time: number;
+  tab: Tab;
+};
+
+/** A statement was added, its body changed, or it was deleted. */
+export type StatementChangedEvent = StatementChanged & {
+  type: "statement.changed";
+  time: number;
+};
+
+export type BackgroundEvent =
+  | TabCreatedEvent | TabUpdatedEvent | TabLoadedEvent | TabGroupedEvent | StatementChangedEvent;
 
 /** The function a background module exports by default. */
 export type Background = (event: BackgroundEvent, kan: Client) => Promise<void>;

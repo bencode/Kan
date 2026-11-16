@@ -1,5 +1,25 @@
 // What common commands return. Times are Unix milliseconds.
 
+/** A statement's page, and where on it (the shape is the statement kind's). */
+export type StatementTarget = {
+  url: string;
+  anchor?: Record<string, unknown>;
+};
+
+/** Something a person, agent or plugin said about pages (kan statement).
+ * Kan keeps kind, author, time and targets; the body's shape is defined by
+ * whoever names the kind (a plugin, e.g. "marks.layer"). */
+export type Statement = {
+  id: number;
+  kind: string;
+  /** "human", "agent", "agent:<name>" or "plugin:<id>". */
+  author: string;
+  /** Unix ms. */
+  time: number;
+  body: Record<string, unknown>;
+  targets: StatementTarget[];
+};
+
 export type Tab = {
   id: number;
   url: string;

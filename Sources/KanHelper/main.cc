@@ -26,7 +26,7 @@ const char kPluginBridge[] = R"JS((() => {
     onSuccess: result => resolve(JSON.parse(result)),
     onFailure: (code, message) => reject(new Error(message)),
   }));
-  const events = ["tab.activated", "tab.updated"];
+  const events = ["tab.activated", "tab.updated", "statement.changed"];
   const handlers = new Map(events.map(name => [name, new Set()]));
   let subscribed = false;
   const on = (name, handler) => {

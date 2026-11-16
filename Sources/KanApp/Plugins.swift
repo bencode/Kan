@@ -51,7 +51,7 @@ enum Plugins {
   }
 
   /// Events a background can be woken by.
-  static let backgroundEvents = ["tab.created", "tab.updated", "tab.grouped"]
+  static let backgroundEvents = ["tab.created", "tab.updated", "tab.loaded", "tab.grouped", "statement.changed"]
 
   /// Plugins with a background, enabled and loading, with their manifests'
   /// backgrounds.

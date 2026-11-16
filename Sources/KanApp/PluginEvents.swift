@@ -25,11 +25,15 @@ final class PluginEvents {
     if now.url != tab.reported?.url { changes["url"] = now.url }
     if now.title != tab.reported?.title { changes["title"] = now.title }
     if now.loading != tab.reported?.loading { changes["loading"] = now.loading }
+    let loaded = tab.reported?.loading == true && !now.loading
     tab.reported = now
     if !changes.isEmpty {
       changes["tab"] = tab.id
       toPages("tab.updated", changes)
     }
+    // Backgrounds hear when a page has finished loading, reloads included
+    // (Chrome's tabs.onUpdated status "complete").
+    if loaded { toBackgrounds("tab.loaded", ["tab": window.describe(tab)]) }
     // Backgrounds hear of a new address or title, not of loading.
     var address: [String: Any] = [:]
     if now.url != tab.reportedAddress?.url { address["url"] = now.url }
@@ -56,6 +60,12 @@ final class PluginEvents {
       tab.reportedGroup = tab.group?.id
       toBackgrounds("tab.grouped", data)
     }
+  }
+
+  /// A statement was added, changed or deleted (backgrounds hear it once,
+  /// from Commands).
+  func statementChanged(_ change: Statements.Change) {
+    toPages("statement.changed", change.event)
   }
 
   private func toBackgrounds(_ type: String, _ data: [String: Any]) {

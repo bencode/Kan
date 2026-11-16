@@ -1,5 +1,6 @@
 import type {
-  AppInfo, Graph, Group, PageText, PanelState, PanelToggled, PluginInfo, Resource, Tab, TimeReport, Visit, BrowserWindow,
+  AppInfo, Graph, Group, PageText, PanelState, PanelToggled, PluginInfo, Resource, Statement, Tab, TimeReport, Visit,
+  BrowserWindow,
 } from "./types.js";
 
 /** Result types by command; commands not listed return unknown. */
@@ -15,6 +16,10 @@ export type Results = {
   "history.graph": Graph;
   "history.time": TimeReport;
   "history.resources": Resource[];
+  "statement.add": Statement;
+  "statement.list": Statement[];
+  "statement.update": Statement;
+  "statement.delete": { deleted: number };
   "panel.open": PanelState;
   "panel.close": PanelState;
   "panel.toggle": PanelToggled;

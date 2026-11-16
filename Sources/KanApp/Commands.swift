@@ -530,6 +530,38 @@ final class Commands {
       let history = try self.history()
       call.reply(.success(["deleted": try history.delete(url: call.required("url"))]))
     }
+
+    // statement: what people and agents say about pages; the body is the writer's
+    on("statement.add") { [unowned self] call in
+      guard let body = call.params["body"] as? [String: Any] else { throw RPCError("the body must be a JSON object") }
+      var anchor: [String: Any]?
+      if let given = call.params["anchor"] {
+        guard let object = given as? [String: Any] else { throw RPCError("the anchor must be a JSON object") }
+        anchor = object
+      }
+      let url = try self.page(call)
+      let (info, change) = try self.statements().add(kind: call.required("kind"), author: Caller.current.actor,
+                                                     body: body, target: .init(url: url, anchor: anchor))
+      self.statementChanged(change)
+      call.reply(.success(info))
+    }
+    on("statement.list") { [unowned self] call in
+      let url = call.string("url") != nil || call.int("tab") != nil ? try self.page(call) : nil
+      call.reply(.success(try self.statements().list(kind: call.string("kind"), url: url, by: call.string("by"),
+                                                     limit: call.int("limit") ?? 100)))
+    }
+    on("statement.update") { [unowned self] call in
+      guard let body = call.params["body"] as? [String: Any] else { throw RPCError("the body must be a JSON object") }
+      let (info, change) = try self.statements().update(id: Int64(call.int("id") ?? 0), body: body)
+      self.statementChanged(change)
+      call.reply(.success(info))
+    }
+    on("statement.delete") { [unowned self] call in
+      let change = try self.statements().delete(id: Int64(call.int("id") ?? 0))
+      self.statementChanged(change)
+      call.reply(.success(["deleted": 1]))
+    }
+
     on("omnibox.suggest") { [unowned self] call in
       call.reply(.success(try self.window(call).omnibox.suggest(call.required("text")).json))
     }
@@ -722,6 +754,27 @@ final class Commands {
   private func history() throws -> History {
     guard let history = windows.history else { throw RPCError("history is unavailable") }
     return history
+  }
+
+  private func statements() throws -> Statements { Statements(db: try history().db) }
+
+  /// The page a statement is about: --url, or the address of --tab (or of
+  /// the tab the user sees).
+  private func page(_ call: Call) throws -> String {
+    if let url = call.string("url") {
+      guard call.int("tab") == nil else { throw RPCError("give --url or --tab, not both") }
+      return url
+    }
+    return try target(call).browser.url
+  }
+
+  /// Tell backgrounds once, and every window's plugin pages.
+  private func statementChanged(_ change: Statements.Change) {
+    var event = change.event
+    event["type"] = "statement.changed"
+    event["time"] = Int64(Date().timeIntervalSince1970 * 1000)
+    Backgrounds.shared.dispatch(event)
+    windows.all.forEach { $0.pluginEvents.statementChanged(change) }
   }
 
   private func group(_ id: Int) throws -> (group: TabGroup, window: BrowserWindowController) {

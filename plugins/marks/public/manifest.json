@@ -1,0 +1,13 @@
+{
+  "name": "Marks",
+  "version": "0.1.0",
+  "description": "What agents point out on a page, drawn on it like a teacher's board, in layers you can turn on and off",
+  "icon": "icon.svg",
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "background": {
+    "script": "background.js",
+    "events": ["tab.loaded", "tab.updated", "statement.changed"]
+  }
+}

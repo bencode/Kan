@@ -12,8 +12,18 @@ export type TabUpdated = {
   loading?: boolean;
 };
 
+/** A statement was added, its body changed, or it was deleted. */
+export type StatementChanged = {
+  id: number;
+  kind: string;
+  change: "added" | "updated" | "deleted";
+  /** The pages it is about (without #fragments). */
+  urls: string[];
+};
+
 /** Events a plugin page can listen to with kan.on. */
 export type Events = {
   "tab.activated": TabActivated;
   "tab.updated": TabUpdated;
+  "statement.changed": StatementChanged;
 };

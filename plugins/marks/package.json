@@ -1,0 +1,25 @@
+{
+  "name": "kan-marks",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Kan's Marks: what agents point out on a page, drawn on it like a teacher's board",
+  "type": "module",
+  "scripts": {
+    "dev": "vite build --watch",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test": "node --test \"test/*.test.ts\"",
+    "build": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && npm test && vite build && vite build -c vite.render.config.ts"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.1",
+    "@tsconfig/svelte": "^5.0.9",
+    "svelte": "^5.57.3",
+    "svelte-check": "^4.7.8",
+    "typescript": "^6.0.3",
+    "vite": "^8.3.8"
+  },
+  "dependencies": {
+    "@kan/plugin": "file:../../packages/kan-plugin",
+    "roughjs": "^4.6.6"
+  }
+}

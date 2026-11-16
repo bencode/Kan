@@ -79,6 +79,8 @@ kan history time --per host      # where today's time went, by site (or by page,
 kan history resources --tab 3    # what this tab's page is part of: its repository, workspace, project
 kan history search --resource 415 --until $(date -v0H -v0M -v0S +%s000)   # that resource's visits before today
 kan history import               # import Chrome's history (again: adds only new visits)
+kan statement add marks.layer '{"marks":[…]}' --tab 3   # say something about a page (here: a layer of marks)
+kan statement list --tab 3       # what has been said about this tab's page, newest first (--kind, --by)
 kan cdp call Network.getCookies  # any Chrome DevTools Protocol method
 kan app key cmd+shift+t          # press any Kan shortcut, as a keyboard would
 ```
@@ -90,6 +92,8 @@ A resource is what pages are part of, found from addresses: the path's first two
 Page calls never hang: they fail when the tab's renderer process dies and time out after 30 s (`--timeout S` to change). Each tab runs in its own Chromium renderer process, so a crashed or stuck page does not affect other tabs or the shell.
 
 History lives in `kan.db` (SQLite) in the data directory: one row per page and one per visit, with how the visit happened (typed, link, search, back/forward, from another app, agent) and who opened it (`human` or `agent:<name>`, from `$KAN_AGENT`). Kan stores addresses, not page content. Reloads, redirect hops and restored tabs are not visits; a restored tab continues its page's latest visit. A visit belongs to the day it started: looking again on a later day at a page a tab kept (open overnight, or restored) records a `restore` visit of that day, linked to the old one. Each visit also records how long the person actually looked at it (`active_ms`): time counts while Kan is the active app, the visit's window is the one used last and is on screen, the screen is unlocked, the visit is the visible tab's, and the person is there (some input within a minute, or the page playing media or in a call). Unlike Chrome's visit duration, background tabs and time away count nothing. `kan app info` reports what is being looked at now (`attention`), and `kan history time` sums it per page or site.
+
+Statements are what people and agents say about pages: each has a `kind` (lowercase words joined by dots, such as `marks.layer`), a JSON object `body`, the page it is about (its address without the `#fragment`, and an optional `anchor` within it), who wrote it and when. Kan keeps them in `kan.db` and never reads a body: what a kind means, how it is checked and shown belongs to the plugin that uses it. A page can have any number of statements; `update` replaces a body and keeps its author and time. Forgetting a page with `history delete` does not delete what was said about it.
 
 The protocol is one JSON object per line: `{"id":1,"method":"tab.list","params":{}}`, validated against the command table. Calls over the socket are recorded as an agent (`$KAN_AGENT` names it); menus and shortcuts as the person.
 
@@ -123,13 +127,15 @@ The same client runs from Node over Kan's socket (`createClient({ transport: soc
 
 Each plugin is its own origin; web pages cannot open plugin pages, embed them or load their files, and only a plugin page's main frame gets `kan`.
 
-A plugin can also live in the side panel, right of the page as in Chrome: add `"side_panel": {"default_path": "panel.html"}` to its manifest, then use the toolbar's side panel button, View > Show Side Panel or `kan panel open <id>`. The panel belongs to the window and stays while tabs change; `kan.on("tab.activated", e => …)` and `kan.on("tab.updated", e => …)` (Chrome's tabs events, with only the fields that changed) let it follow the current page, and its commands act on the tab the user sees. Links out of the panel open in a new tab.
+A plugin can also live in the side panel, right of the page as in Chrome: add `"side_panel": {"default_path": "panel.html"}` to its manifest, then use the toolbar's side panel button, View > Show Side Panel or `kan panel open <id>`. The panel belongs to the window and stays while tabs change; `kan.on("tab.activated", e => …)` and `kan.on("tab.updated", e => …)` (Chrome's tabs events, with only the fields that changed) let it follow the current page, `kan.on("statement.changed", e => …)` (`{id, kind, change: "added" | "updated" | "deleted", urls}`) what is said about it, and its commands act on the tab the user sees. Links out of the panel open in a new tab.
 
 Kan comes with one, Navigation (`plugins/navigation`, Svelte and TypeScript on `@kan/plugin`, built by `bundle.sh` with `npm run build`): Path shows how you got to the page you are on, as a tree of today's pages, each under the page whose link or new tab led to it, back to where the trail began even on an earlier day, with branches away from the current page folded and sign-in or redirect pages dimmed; Time shows where today's time went, by site and as a timeline of pages with how long each was looked at. Click a page to switch to its tab or open it again.
 
+Kan also comes with Marks (`plugins/marks`), a blackboard on the page: an agent reads a page and adds a layer of marks (`marks.layer` statements: highlights, underlines, circles, boxes, brackets, arrows, numbered steps and handwritten notes in the margin, anchored to quoted text, never to coordinates), and the page draws them, stroke by stroke as they arrive and again whenever it loads. Its side panel lists the page's layers: turn one off, delete it, click a mark to scroll to it, or play them again in order. `skills/kan/SKILL.md` gives agents the layer's shape.
+
 Kan also comes with Auto Group (`plugins/auto-group`), off by default: a background that puts an ungrouped tab, whenever its title changes, into the existing group it clearly belongs to, by the group's other tabs' addresses and then by words in their titles, and leaves a tab alone when unsure, when it is already grouped, or when you changed its group yourself.
 
-A plugin can also have a background: a function Kan runs on events, without any page of the plugin being open. Name it in the manifest, `"background": {"script": "background.js", "events": ["tab.created", "tab.updated", "tab.grouped"]}`, and export it by default from that ES module:
+A plugin can also have a background: a function Kan runs on events, without any page of the plugin being open. Name it in the manifest, `"background": {"script": "background.js", "events": ["tab.created", "tab.updated", "tab.grouped"]}` (also `tab.loaded`, when a page has finished loading, and `statement.changed`), and export it by default from that ES module:
 
 ```ts
 import type { Background } from "@kan/plugin";

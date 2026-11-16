@@ -1,0 +1,44 @@
+/* Kan's page colours (Theme.page, Theme.line, Theme.hover), light and dark, as in Navigation. */
+:root {
+  --bg: #fff; --fg: #1d1d1f; --dim: #86868b; --line: #dcdad4;
+  --hover: rgba(0, 0, 0, .045); --accent: #1a73e8; --warn: #c92a2a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1c1c1e; --fg: #f5f5f7; --dim: #98989d; --line: #3a3a3c;
+    --hover: rgba(255, 255, 255, .07); --accent: #8ab4f8; --warn: #ff8787;
+  }
+}
+* { box-sizing: border-box }
+html, body { margin: 0; background: var(--bg); color: var(--fg);
+  font: 13px/1.35 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif }
+
+header { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px 6px }
+.title { font-weight: 600 }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: default }
+.link { color: var(--accent); padding: 2px 4px; border-radius: 4px }
+.link:hover { background: var(--hover) }
+.link.dim { color: var(--dim) }
+.link.danger { color: var(--warn) }
+
+section { border-top: 1px solid var(--line); padding: 6px 0 8px }
+section.off .mark, section.off .name { opacity: .45 }
+.layer { display: flex; align-items: center; gap: 8px; padding: 2px 10px 4px 14px }
+.layer input { margin: 0 }
+.body { display: flex; flex-direction: column; min-width: 0; flex: 1 }
+.name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.meta { color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+
+.mark { display: flex; gap: 8px; align-items: flex-start; width: calc(100% - 12px); margin: 0 6px;
+  padding: 3px 8px 3px 30px; border-radius: 6px; text-align: left }
+.mark:hover:not(:disabled) { background: var(--hover) }
+p.mark { margin: 0 6px }
+.glyph { flex: none; width: 16px; color: var(--dim); text-align: center; font-size: 12px }
+.quote { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.warn { color: var(--warn); font-size: 11px }
+.mark.lost .quote { text-decoration: line-through; color: var(--dim) }
+
+.empty, .note { margin: 0; padding: 16px 14px; color: var(--dim) }
+.hint { font-size: 11px }
+.note { padding: 8px 14px; font-size: 11px }
+.note.error { color: var(--warn) }
