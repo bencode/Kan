@@ -5,7 +5,7 @@
   import type { Statement, Tab } from "@kan/plugin";
   import { kan } from "./client";
   import { clear, draw, renderer } from "./draw";
-  import { check, hiddenLayers, KIND, layerKey, pageURL, setHidden, toDraw, type Mark, type MarkState } from "./model";
+  import { check, hiddenLayers, KIND, layerKey, markedURL, setHidden, toDraw, type Mark, type MarkState } from "./model";
 
   let tab = $state<Tab | null>(null);
   let layers = $state<Statement[]>([]);
@@ -27,6 +27,8 @@
   const isHidden = (layer: Statement) => hidden.has(layerKey(layer));
   const status = (layer: Statement, index: number) => {
     if (!page || isHidden(layer)) return "";
+    const pending = (page.pending ?? []).find(m => m.layer === layer.id && m.index === index);
+    if (pending) return `正在载入第 ${pending.page} 页`;
     if (page.missing.some(m => m.layer === layer.id && m.index === index && m.which === "at")) return "没找到";
     if (page.missing.some(m => m.layer === layer.id && m.index === index)) return "箭头终点没找到";
     return "";
@@ -45,10 +47,14 @@
     await run(async () => {
       const { window } = await kan.app.info();
       tab = (await kan.tab.list({ window })).find(t => t.active) ?? null;
-      layers = tab ? await kan.statement.list({ kind: KIND, url: pageURL(tab.url) }) : [];
+      layers = tab ? await kan.statement.list({ kind: KIND, url: markedURL(tab.url) }) : [];
       page = tab ? ((await kan.page.eval({ tab: tab.id, expression: "window.__kanMarks?.state() ?? null" })) as MarkState | null) : null;
     });
+    // Marks on PDF pages whose text is still being laid out: ask again until they are drawn.
+    clearTimeout(pendingTimer);
+    if (page?.pending?.length) pendingTimer = window.setTimeout(refresh, 1000);
   }
+  let pendingTimer = 0;
 
   // The background draws a page after it loads or its marks change; ask the
   // page again once that has had time to happen.
@@ -87,9 +93,10 @@
 
   refresh();
   kan.on("tab.activated", refreshSoon);
-  kan.on("tab.updated", e => { if (e.url !== undefined || e.loading === false) refreshSoon(); });
+  // A title change too: the PDF reader names its tab once the PDF is open.
+  kan.on("tab.updated", e => { if (e.url !== undefined || e.title !== undefined || e.loading === false) refreshSoon(); });
   kan.on("statement.changed", e => {
-    if (e.kind === KIND && tab && e.urls.includes(pageURL(tab.url))) refreshSoon();
+    if (e.kind === KIND && tab && e.urls.includes(markedURL(tab.url))) refreshSoon();
   });
 </script>
 

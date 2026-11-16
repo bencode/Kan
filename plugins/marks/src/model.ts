@@ -8,10 +8,24 @@ export const KIND = "marks.layer";
 
 /** Where a mark is: a passage of the page's text (as `kan page text` gives
  * it; prefix and suffix tell repeated passages apart; closest takes the
- * element around it, e.g. "pre") or an element. */
+ * element around it, e.g. "pre"; page, in a PDF, the page it is on, as
+ * __kanPdf.text(page) gives it) or an element. */
 export type Anchor =
-  | { quote: string; prefix?: string; suffix?: string; closest?: string }
+  | { quote: string; prefix?: string; suffix?: string; closest?: string; page?: number }
   | { selector: string };
+
+/** What the PDF reader offers on its page (kan://marks/pdf.html): agents
+ * read a PDF a page at a time, never whole; render.js asks for the text
+ * layers of the pages marks are on. */
+export type PdfApi = {
+  info(): Promise<{ title: string; pages: number; outline: { title: string; depth: number; page?: number }[] }>;
+  text(page: number): Promise<string>;
+  need(pages: number[]): void;
+};
+
+declare global {
+  interface Window { __kanPdf?: PdfApi }
+}
 
 export const kinds = ["highlight", "underline", "strike", "circle", "box", "bracket", "arrow"] as const;
 export const colors = ["red", "blue", "green", "orange", "violet", "yellow", "pink"] as const;
@@ -54,6 +68,9 @@ function anchorError(value: unknown, name: string): string | null {
   if (typeof value.quote !== "string" || !value.quote.trim()) return `${name} needs a quote (text from the page) or a selector`;
   for (const key of ["prefix", "suffix", "closest"]) {
     if (value[key] !== undefined && typeof value[key] !== "string") return `${name}.${key} must be text`;
+  }
+  if (value.page !== undefined && !(Number.isInteger(value.page) && Number(value.page) >= 1)) {
+    return `${name}.page must be a page number from 1`;
   }
   return null;
 }
@@ -104,6 +121,15 @@ export function pageURL(url: string): string {
   return hash < 0 ? url : url.slice(0, hash);
 }
 
+/** This plugin's PDF reader: kan://marks/pdf.html?src=<the PDF's address>. */
+const reader = "kan://marks/pdf.html";
+
+/** The address a tab's marks are kept under: the reader's are the PDF's it shows. */
+export function markedURL(tabURL: string): string {
+  const src = tabURL.startsWith(reader + "?") ? new URL(tabURL).searchParams.get("src") : null;
+  return pageURL(src ?? tabURL);
+}
+
 // Which layers the person turned off: this plugin's own state (kan://marks
 // pages share it), not part of the statements. A layer is known by id and
 // time together: kan.db gives a deleted statement's id to the next one.
@@ -127,5 +153,7 @@ export function setHidden(storage: Storage, key: string, hidden: boolean): void 
 export type MarkState = {
   drawn: { layer: number; index: number }[];
   missing: { layer: number; index: number; which: "at" | "to" }[];
+  /** On a PDF page whose text is still being laid out; drawn once it is. */
+  pending: { layer: number; index: number; page: number }[];
   invalid: { layer: number; index: number; error: string }[];
 };

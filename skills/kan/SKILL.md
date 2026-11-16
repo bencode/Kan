@@ -43,9 +43,14 @@ cdp       call
     note?: string;                  // in the margin; **bold**, `code`, line breaks
   };
   type Anchor =
-    | { quote: string; prefix?: string; suffix?: string; closest?: string }  // closest: e.g. "pre", the element around it
+    | { quote: string; prefix?: string; suffix?: string; closest?: string; page?: number }  // closest: e.g. "pre", the element around it; page: in a PDF
     | { selector: string };
   ```
 
-  Quote text exactly as `kan page text` gives it (case and spacing do not matter); add `prefix` or `suffix` (the words just before or after) when the quote occurs more than once. Circle a few words, bracket a paragraph, box a value, keep notes short: the user reads them beside the text.
+  Quote text exactly as `kan page text` gives it (case and spacing do not matter); add `prefix` or `suffix` when the quote occurs more than once: the text right before or after it, copied exactly, punctuation and quotation marks included. Circle a few words, bracket a paragraph, box a value, keep notes short: the user reads them beside the text.
+- PDFs are read and marked a page at a time, never whole. Open one in Marks' PDF reader: `kan open "kan://marks/pdf.html?src=<encodeURIComponent(PDF address)>"` (any http(s) PDF; Kan fetches it for the reader). Then, with `kan page eval … --tab N` (calls wait while the PDF arrives; if `__kanPdf` is not there yet, the reader is still starting: ask again):
+  - `window.__kanPdf.info()`: `{ title, pages, outline: [{ title, depth, page? }] }`, the PDF's own table of contents;
+  - `window.__kanPdf.text(n)`: page `n`'s text; read only the pages you need (`kan page text` gives only the pages laid out so far).
+
+  Mark it under the PDF's own address, not the reader's: `kan statement add marks.layer '<layer>' --url <PDF address>`, every quote with its `page` (copied from `text(page)`). Marks on pages not yet shown are `pending` in `__kanMarks.state()` while their page's text is laid out, then `drawn`.
 - Plugins are pages that drive Kan: a folder with `index.html` and `manifest.json` in the `directory` from `kan app plugins`, opened at `kan://<folder>/`, where `await kan.call("<group>.<verb>", {params})` runs any command and `kan.on("tab.activated" | "tab.updated" | "statement.changed", handler)` follows the user's tabs and what is said about pages. Add `"side_panel": {"default_path": "panel.html"}` to show it beside the page (`kan panel open <id>`).

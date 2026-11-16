@@ -38,9 +38,9 @@ type Index = { text: string; nodes: Text[]; offs: number[] };
 const low = (c: string) => { const l = c.toLowerCase(); return l.length === 1 ? l : c; };
 const squash = (s: string | undefined) => (s ?? "").split("").filter(c => !/\s/.test(c)).map(low).join("");
 
-function textIndex(): Index {
+function textIndex(root: Node): Index {
   const chars: string[] = [], nodes: Text[] = [], offs: number[] = [];
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode: n => (n.parentElement && !n.parentElement.closest(SKIP) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
   });
   for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
@@ -86,12 +86,30 @@ function findQuote(ix: Index, at: { quote: string; prefix?: string; suffix?: str
   return best;
 }
 
+/** The text a quote is looked for in: the page's, or, for a quote on a PDF
+ * page, that page's (the PDF reader marks its pages data-kan-page and, once
+ * their text is laid out, data-kan-text); a number: that page's text is not
+ * there yet. */
+function scope(whole: () => Index, pages: Map<number, Index | null>, at: Anchor): Index | number | null {
+  if ("selector" in at || at.page === undefined) return whole();
+  if (!pages.has(at.page)) {
+    const page = document.querySelector(`[data-kan-page="${at.page}"]`);
+    pages.set(at.page, page?.hasAttribute("data-kan-text") ? textIndex(page) : null);
+  }
+  const ix = pages.get(at.page);
+  if (ix) return ix;
+  // The reader marks <html> data-kan-opening until its pages are laid out.
+  const coming = document.querySelector(`[data-kan-page="${at.page}"]`) || document.documentElement.hasAttribute("data-kan-opening");
+  return coming ? at.page : null;
+}
+
 /** Where an anchor is on the page; throws on a selector the page cannot parse. */
-function resolve(ix: Index, at: Anchor): Target | null {
+function resolve(ix: Index | null, at: Anchor): Target | null {
   if ("selector" in at) {
     const el = document.querySelector(at.selector);
     return el ? { el } : null;
   }
+  if (!ix) return null;
   const parts = findQuote(ix, at);
   if (!parts) return null;
   if (at.closest) {
@@ -158,7 +176,7 @@ type Drawn = { key: string; nodes: (SVGElement | HTMLElement)[]; top: number };
 
 function create(): Api {
   let layers: DrawLayer[] = [];
-  let state: MarkState = { drawn: [], missing: [], invalid: [] };
+  let state: MarkState = { drawn: [], missing: [], pending: [], invalid: [] };
   let drawn: Drawn[] = [];
   /** Marks this page has drawn: only others animate when new marks arrive. */
   const seen = new Set<string>();
@@ -178,8 +196,10 @@ function create(): Api {
     root.appendChild(svg);
     const board = new Board(root, svg, rough.svg(svg));
 
-    const ix = textIndex();
-    state = { drawn: [], missing: [], invalid: layers.flatMap(l => l.invalid.map(i => ({ layer: l.id, ...i }))) };
+    let whole: Index | null = null;
+    const pages = new Map<number, Index | null>();
+    const within = (at: Anchor) => scope(() => (whole ??= textIndex(document.body)), pages, at);
+    state = { drawn: [], missing: [], pending: [], invalid: layers.flatMap(l => l.invalid.map(i => ({ layer: l.id, ...i }))) };
     drawn = [];
     // Each layer in its own step order; layers as given (newest first).
     for (const layer of layers) {
@@ -187,10 +207,16 @@ function create(): Api {
       const numbered = new Set<number>();
       for (const { index, mark } of ordered) {
         const key = `${layer.id}:${index}`;
+        const atIn = within(mark.at), toIn = mark.to ? within(mark.to) : null;
+        // A PDF page whose text is not laid out yet: the reader is asked for it; drawn on the redraw that follows.
+        if (typeof atIn === "number" || typeof toIn === "number") {
+          state.pending.push({ layer: layer.id, index, page: typeof atIn === "number" ? atIn : Number(toIn) });
+          continue;
+        }
         let at: Target | null, to: Target | null;
         try {
-          at = resolve(ix, mark.at);
-          to = mark.to ? resolve(ix, mark.to) : null;
+          at = resolve(atIn, mark.at);
+          to = mark.to ? resolve(toIn, mark.to) : null;
         } catch (error) {
           // A selector the browser cannot parse: this mark is invalid, the others still draw.
           state.invalid.push({ layer: layer.id, index, error: error instanceof Error ? error.message : String(error) });
@@ -206,6 +232,7 @@ function create(): Api {
         drawn.push({ key, nodes, top: nodes.top });
       }
     }
+    if (state.pending.length) window.__kanPdf?.need([...new Set(state.pending.map(p => p.page))]);
     const animate = play === "all" ? drawn : play === "new" ? drawn.filter(d => !seen.has(d.key)) : [];
     if (animate.length) animatingUntil = Date.now() + board.animate(animate.map(d => d.nodes));
     drawn.forEach(d => seen.add(d.key));
@@ -234,7 +261,13 @@ function create(): Api {
       if (size && next !== size) later();
       size = next;
     }).observe(document.body);
-    new MutationObserver(later).observe(document.body, { childList: true, subtree: true, characterData: true });
+    // Not this plugin's own (the PDF reader's toolbar counts pages as it scrolls); a
+    // PDF page's text laid out even when it has none (data-kan-text); the reader opened.
+    new MutationObserver(records => {
+      const own = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest("[data-kan-marks]");
+      if (records.some(r => !own(r.target))) later();
+    }).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["data-kan-text"] });
+    new MutationObserver(later).observe(document.documentElement, { attributes: true, attributeFilter: ["data-kan-opening"] });
   }
 
   return {
@@ -248,7 +281,7 @@ function create(): Api {
         root?.remove();
         root = null;
         drawn = [];
-        state = { drawn: [], missing: [], invalid: [] };
+        state = { drawn: [], missing: [], pending: [], invalid: [] };
         return state;
       }
       watch();
@@ -259,7 +292,9 @@ function create(): Api {
     reveal(layer, index) {
       const found = drawn.find(d => d.key === `${layer}:${index}`);
       if (!found) return false;
-      scrollTo({ top: Math.max(0, found.top - innerHeight / 3), behavior: "smooth" });
+      // Far away, jump: scrolling smoothly past every page between would have them all drawn (a long PDF).
+      const top = Math.max(0, found.top - innerHeight / 3);
+      scrollTo({ top, behavior: Math.abs(top - scrollY) > innerHeight * 2 ? "instant" : "smooth" });
       for (const node of found.nodes) {
         node.animate([{ opacity: 1 }, { opacity: 0.15 }, { opacity: 1 }, { opacity: 0.15 }, { opacity: 1 }], { duration: 1200 });
       }

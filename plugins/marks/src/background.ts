@@ -8,7 +8,7 @@
 
 import type { Background, Client, Tab } from "@kan/plugin";
 import { clear, draw, renderer } from "./draw.ts";
-import { hiddenLayers, KIND, layerKey, pageURL, toDraw } from "./model.ts";
+import { hiddenLayers, KIND, layerKey, markedURL, toDraw } from "./model.ts";
 
 /** The tabs to draw, whether new marks animate, and whether a page with none
  * left needs its old marks taken away (one that just loaded has none). */
@@ -23,7 +23,7 @@ export default (async (event, kan) => {
     plan = { tabs: [event.tab], play: false, clearEmpty: event.changed.url !== undefined && !event.tab.loading };
   } else if (event.type === "statement.changed" && event.kind === KIND) {
     const urls = new Set(event.urls);
-    const tabs = (await kan.tab.list()).filter(t => urls.has(pageURL(t.url)) && t.loaded);
+    const tabs = (await kan.tab.list()).filter(t => urls.has(markedURL(t.url)) && t.loaded);
     plan = { tabs, play: event.change !== "deleted", clearEmpty: true };
   } else {
     return;
@@ -37,7 +37,7 @@ async function drawAll(kan: Client, { tabs, play, clearEmpty }: Plan) {
   const failures: string[] = [];
   for (const tab of tabs) {
     try {
-      const layers = (await kan.statement.list({ kind: KIND, url: pageURL(tab.url) }))
+      const layers = (await kan.statement.list({ kind: KIND, url: markedURL(tab.url) }))
         .filter(layer => !hidden.has(layerKey(layer)))
         .map(toDraw);
       if (layers.length) {

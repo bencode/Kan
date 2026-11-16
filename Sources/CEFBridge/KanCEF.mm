@@ -14,6 +14,7 @@
 #include "include/wrapper/cef_library_loader.h"
 #include "include/wrapper/cef_message_router.h"
 #include "include/wrapper/cef_stream_resource_handler.h"
+#include "KanFetch.h"
 #include "KanPluginScheme.h"
 
 @interface KanApplication () <CefAppProtocol> {
@@ -134,6 +135,17 @@ class KanPluginSchemeFactory : public CefSchemeHandlerFactory {
     CefURLParts parts;
     if (!CefParseURL(url, parts)) return PlainResponse(404, "kan: bad address " + url);
     std::string path = CefString(&parts.path);
+    // Kan fetching for the plugin (KanFetch.h): for its pages' requests,
+    // never as a page, where what came back would run as the plugin.
+    if (path == kan::kFetchPath) {
+      if (page || !own) return PlainResponse(403, "kan: _kan/fetch answers only a plugin's own pages' requests");
+      NSURLComponents *components = [NSURLComponents componentsWithString:@(url.c_str())];
+      NSString *target = nil;
+      for (NSURLQueryItem *item in components.queryItems) {
+        if ([item.name isEqualToString:@"url"]) target = item.value;
+      }
+      return new kan::FetchHandler(target ? std::string(target.UTF8String) : "");
+    }
     NSString *plugin = PluginId(url);
     NSString *decoded = [[NSString stringWithUTF8String:path.c_str()] stringByRemovingPercentEncoding];
     if (!g_pluginResolver || !decoded) return PlainResponse(404, "kan: no such file " + url);

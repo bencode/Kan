@@ -56,6 +56,13 @@ test("new marks are drawn, animated, in every loaded tab showing the page", asyn
   assert.ok(evals.every(([, e]) => e.endsWith(", true)")));
 });
 
+test("the PDF reader showing a page's PDF gets its marks when they change", async () => {
+  const reader = tab(9, { url: `kan://marks/pdf.html?src=${encodeURIComponent(url)}` });
+  const { evals, run } = setup([reader], [layer(7)]);
+  await run(changed("added"));
+  assert.deepEqual(evals.map(([t]) => t), [9]);
+});
+
 test("layers the person turned off are not drawn; with none left, the page's marks go", async () => {
   const { evals, run } = setup([tab(1)], [layer(7), layer(8)], { hidden: ["7@0", "8@0"] });
   await run(changed("deleted"));
