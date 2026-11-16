@@ -22,7 +22,7 @@
   {
     "name": "app.plugins",
     "params": [],
-    "summary": "plugins: folders with index.html and manifest.json ({name, version, description?, icon?}) in `directory`, shown at kan://<folder name>/; their pages can run any command with kan.call(method, params)",
+    "summary": "plugins: folders with index.html and manifest.json ({name, version, description?, icon?}) in `directory`, shown at kan://<folder name>/; their pages can run any command with kan.call(method, params); `skill`: the command that says how agents use one",
     "title": "Plugins"
   },
   {
@@ -1344,6 +1344,20 @@
     ],
     "summary": "open or close the side panel",
     "title": "Show Side Panel"
+  },
+  {
+    "name": "plugin.skill",
+    "params": [
+      {
+        "name": "plugin",
+        "positional": true,
+        "required": true,
+        "summary": "plugin id, from kan app plugins",
+        "type": "string"
+      }
+    ],
+    "summary": "how agents use a plugin: the markdown its manifest names (\"skill\": \"SKILL.md\"); read it before using the plugin",
+    "title": "Plugin Skill"
   },
   {
     "name": "plugin.run",

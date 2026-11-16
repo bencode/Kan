@@ -83,7 +83,7 @@ public enum CommandTable {
     ("omnibox", "the address bar's suggestions"),
     ("window", "browser windows: list, new, close, show"),
     ("panel", "the side panel: a plugin beside the page"),
-    ("plugin", "plugins' backgrounds: functions Kan runs on events"),
+    ("plugin", "plugins: how agents use them (skill), their backgrounds"),
     ("cdp", "raw Chrome DevTools Protocol"),
   ]
 
@@ -97,7 +97,7 @@ public enum CommandTable {
     CommandSpec("app.plugins", "Plugins",
                 "plugins: folders with index.html and manifest.json ({name, version, description?, icon?}) "
                   + "in `directory`, shown at kan://<folder name>/; their pages can run any command with "
-                  + "kan.call(method, params)", interactive: false),
+                  + "kan.call(method, params); `skill`: the command that says how agents use one", interactive: false),
     CommandSpec("app.commands", "All Commands", "this table: every command with its parameters", interactive: false),
     CommandSpec("app.key", "Press Keys", "press a shortcut in Kan as a keyboard would",
                 [.positional("keys", "e.g. cmd+t, cmd+shift+t, cmd+opt+i"), .window], interactive: false),
@@ -297,6 +297,10 @@ public enum CommandTable {
     CommandSpec("panel.close", "Close Side Panel", "hide the side panel", [.window], interactive: false),
     CommandSpec("panel.toggle", "Show Side Panel", "open or close the side panel", [.window]),
 
+    CommandSpec("plugin.skill", "Plugin Skill",
+                "how agents use a plugin: the markdown its manifest names (\"skill\": \"SKILL.md\"); "
+                  + "read it before using the plugin",
+                [.positional("plugin", "plugin id, from kan app plugins")], interactive: false),
     CommandSpec("plugin.run", "Run Plugin Background",
                 "run a plugin's background once on an event, with real effects (to try it on a running Kan); "
                   + "replies when it finishes, with ms and error",

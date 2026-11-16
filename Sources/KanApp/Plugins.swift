@@ -38,6 +38,8 @@ enum Plugins {
     let sidePanel: String?
     /// A function Kan runs on events (see Backgrounds).
     let background: Background?
+    /// How agents use the plugin: a markdown file in the folder (`kan plugin skill`).
+    let skill: String?
     /// Whether it is on unless config.json says otherwise (`"enabled": false`:
     /// off until listed in `plugins.enabled`).
     let enabledByDefault: Bool
@@ -150,6 +152,7 @@ enum Plugins {
         if !manifest.enabledByDefault { info["default"] = false }
         if let icon = manifest.icon { info["icon"] = "kan://\(plugin.id)/\(icon)" }
         if let panel = manifest.sidePanel { info["sidePanel"] = "kan://\(plugin.id)/\(panel)" }
+        if manifest.skill != nil { info["skill"] = "kan plugin skill \(plugin.id)" }
         if let background = manifest.background {
           var state = Backgrounds.shared.state(of: plugin.id)
           state["script"] = background.script
@@ -161,6 +164,17 @@ enum Plugins {
       }
       return info
     }
+  }
+
+  /// How agents use a plugin: the markdown its manifest's "skill" names.
+  static func skill(_ id: String) throws -> String {
+    guard isValidId(id), let (folder, _) = folder(id) else {
+      throw Failure("no plugin \"\(id)\" in \(userDirectory.path)")
+    }
+    guard let path = try manifest(id, in: folder).skill else {
+      throw Failure("plugin \"\(id)\" has no skill: its manifest.json names none (\"skill\": \"SKILL.md\")")
+    }
+    return try String(contentsOf: resolve(id, path), encoding: .utf8)
   }
 
   /// Plugins with a side panel, by id; those that are disabled or do not
@@ -258,7 +272,7 @@ enum Plugins {
       throw Failure("\(file): \"enabled\" must be true or false")
     }
     return Manifest(name: name, version: version, description: try text("description"), icon: try text("icon"),
-                    sidePanel: sidePanel, background: background, enabledByDefault: enabled)
+                    sidePanel: sidePanel, background: background, skill: try text("skill"), enabledByDefault: enabled)
   }
 
   private static func isDirectory(_ url: URL) -> Bool {

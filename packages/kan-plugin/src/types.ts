@@ -190,6 +190,8 @@ export type PluginInfo = {
   description?: string;
   icon?: string;
   sidePanel?: string;
+  /** The command that prints how agents use it (`kan plugin skill <id>`). */
+  skill?: string;
   /** Why it does not load. */
   error?: string;
 };

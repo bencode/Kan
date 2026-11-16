@@ -1,8 +1,9 @@
 {
   "name": "Marks",
   "version": "0.1.0",
-  "description": "What agents point out on a page, drawn on it like a teacher's board, in layers you can turn on and off",
+  "description": "What agents point out on pages and PDFs, drawn like a teacher's board, in layers you can turn on and off",
   "icon": "icon.svg",
+  "skill": "SKILL.md",
   "side_panel": {
     "default_path": "panel.html"
   },

@@ -661,6 +661,7 @@ final class Commands {
       }
       call.reply(.success(["panel": window.panelPlugin.map { $0 as Any } ?? NSNull(), "panelOpen": window.panelOpen]))
     }
+    on("plugin.skill") { call in call.reply(.success(try Plugins.skill(call.required("plugin")))) }
     on("plugin.run") { call in
       guard let event = call.params["event"] as? [String: Any] else { throw RPCError("the event must be a JSON object") }
       try Backgrounds.shared.run(call.required("plugin"), event: event) { ms, error in

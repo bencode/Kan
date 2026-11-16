@@ -23,6 +23,7 @@ export type Results = {
   "panel.open": PanelState;
   "panel.close": PanelState;
   "panel.toggle": PanelToggled;
+  "plugin.skill": string;
   "window.list": BrowserWindow[];
   "window.new": BrowserWindow;
   "window.show": BrowserWindow;
