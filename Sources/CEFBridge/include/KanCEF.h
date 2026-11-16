@@ -131,6 +131,10 @@ typedef void (^KanDevToolsCompletion)(BOOL success, NSString *json);
 /// The CEF view showing the page, once the browser exists.
 @property(nonatomic, readonly, nullable) NSView *view;
 - (void)close;
+/// Show the page in another view, such as another window's page area, as
+/// it is: no reload. A browser not created yet is created there when shown;
+/// one being created moves there once it is.
+- (void)moveToParent:(NSView *)parent;
 
 /// For a browser that must stay a plugin page (the side panel): a link out
 /// of it to a web page opens in a new tab instead.

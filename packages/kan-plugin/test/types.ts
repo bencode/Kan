@@ -1,7 +1,7 @@
 // Type checks for the generated client (tsc only, never run). Correct calls
 // must compile; each @ts-expect-error line must fail to compile.
 
-import { createClient, type Background, type Graph, type Tab, type Transport } from "../src/index.js";
+import { createClient, type Background, type Graph, type Tab, type Transport, type BrowserWindow } from "../src/index.js";
 
 const transport: Transport = { call: async () => null };
 const kan = createClient({ transport });
@@ -18,9 +18,12 @@ export async function correct() {
   const open: boolean = info.panelOpen;
   const any: unknown = await kan.page.eval({ expression: "document.title" });
   const viaCall: Tab[] = await kan.call("tab.list");
+  const windows: BrowserWindow[] = await kan.window.list();
+  await kan.tab.move({ tab: tabs[0].id, window: windows[0].id });
+  const here: Tab[] = await kan.tab.list({ window: info.window });
   const off = kan.on("tab.updated", e => { const url: string | undefined = e.url; void url; });
   off();
-  return { graph, open, any, viaCall };
+  return { graph, open, any, viaCall, here };
 }
 
 export async function wrong() {

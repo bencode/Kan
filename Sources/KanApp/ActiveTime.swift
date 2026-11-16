@@ -82,7 +82,9 @@ final class ActiveTime {
 
   private func looking(idle: TimeInterval) -> Result<(visit: Int64, tab: Int), Away> {
     guard NSApp.isActive else { return .failure(.inactive) }
-    guard let w = window.window, w.isVisible, !w.isMiniaturized, w.occlusionState.contains(.visible) else {
+    // Of several windows, the person looks at the one they used last.
+    guard let w = window.window, w.isVisible, !w.isMiniaturized, w.occlusionState.contains(.visible),
+          window.windows.current === window else {
       return .failure(.hidden)
     }
     guard !locked, !asleep else { return .failure(.locked) }

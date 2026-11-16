@@ -1,7 +1,7 @@
 import AppKit
 import CEFBridge
 
-/// What plugins hear about the window: built here from what happened, and
+/// What plugins hear about a window: built here from what happened, and
 /// delivered to plugin pages that listen with `kan.on` (the side panel and
 /// plugin pages in tabs) and to backgrounds whose manifests name the event
 /// (with the whole tab, as tab.list shows it). Disabled plugins hear nothing.
@@ -79,7 +79,8 @@ final class PluginEvents {
 }
 
 extension BrowserWindowController {
-  /// A tab as commands and plugin events report it (tab.list's shape).
+  /// A tab as commands and plugin events report it (tab.list's shape), with
+  /// the window it is in and whether it is the one that window shows.
   func describe(_ tab: Tab) -> [String: Any] {
     var info: [String: Any] = [
       "id": tab.id,
@@ -87,6 +88,7 @@ extension BrowserWindowController {
       "title": tab.browser.title,
       "loading": tab.browser.loading,
       "active": tab === activeTab,
+      "window": id,
     ]
     info["state"] = Commands.stateName(tab)
     info["loaded"] = tab.browser.loaded

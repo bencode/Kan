@@ -94,14 +94,17 @@ enum AddressInput {
   }
 }
 
-/// The browser window: tab strip in the title bar, toolbar, and the page area.
+/// A browser window: tab strip in the title bar, toolbar, and the page area.
 /// Each tab is a CEF browser view stacked inside `content`; only the active one
-/// is visible. The agent panel is not part of the first phase.
+/// is visible. Kan can have several (see Windows); a tab moves between them
+/// as it is.
 final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBrowserDelegate {
+  private static var nextId = 1
+  let id: Int
+  unowned let windows: Windows
   private(set) var tabs: [Tab] = []
   private(set) var activeIndex = -1
   var activeTab: Tab? { tabs.indices.contains(activeIndex) ? tabs[activeIndex] : nil }
-  private var closedURLs: [String] = []
 
   private let strip = TabStripView()
   private let toolbar = TitleBarFillView()
@@ -166,7 +169,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   /// Time the person looks at each visit (see ActiveTime).
   private(set) lazy var activeTime = ActiveTime(window: self)
 
-  init() {
+  /// At `frame` (a restored window), else the first window where it was
+  /// last, a later one a step below and right of `cascadingFrom`.
+  init(windows: Windows, frame: NSRect? = nil, cascadingFrom other: NSWindow? = nil) {
+    id = Self.nextId
+    Self.nextId += 1
+    self.windows = windows
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
                           styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
@@ -176,7 +184,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     window.backgroundColor = Theme.chrome
     window.title = "Kan"
     window.minSize = NSSize(width: 560, height: 360)
-    window.setFrameAutosaveName("KanMainWindow" + KanRPC.instanceTag)
+    window.isReleasedWhenClosed = false  // Windows owns its controller
+    if let frame {
+      window.setFrame(frame, display: false)
+    } else if let other {
+      window.setFrame(other.frame.offsetBy(dx: 24, dy: -24), display: false)
+    } else {
+      window.setFrameAutosaveName("KanMainWindow" + KanRPC.instanceTag)
+    }
     super.init(window: window)
     window.delegate = self
     buildLayout(in: window.contentView!)
@@ -378,12 +393,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     sidebar.revealActiveRow()
   }
 
-  /// Dragging the sidebar's edge; the width is kept for next time.
+  /// Dragging the sidebar's edge; the width is kept for next time, and
+  /// every window takes it.
   private func resizeSidebar(to width: CGFloat) {
     guard !tabsCollapsed else { return }
-    expandedSidebarWidth = min(max(width, 160), 420)
-    sidebarWidth.constant = expandedSidebarWidth
-    KanRPC.defaults.set(Double(expandedSidebarWidth), forKey: "TabsSidebarWidth")
+    let width = min(max(width, 160), 420)
+    KanRPC.defaults.set(Double(width), forKey: "TabsSidebarWidth")
+    windows.setSidebarWidth(width)
+  }
+
+  func setSidebarWidth(_ width: CGFloat) {
+    expandedSidebarWidth = width
+    if !tabsCollapsed { sidebarWidth.constant = width }
   }
 
   /// Center the traffic lights on the tab row, or on the toolbar row when
@@ -409,7 +430,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     sidePanel.containerDidResize()
     devTools.containerDidResize()
   }
-  func windowDidBecomeKey(_ notification: Notification) { alignTrafficLights() }
+  func windowDidBecomeKey(_ notification: Notification) {
+    alignTrafficLights()
+    windows.use(self)
+  }
+
+  /// The close button and Close Window.
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    closeWindow()
+    return false
+  }
   func windowDidResignKey(_ notification: Notification) { alignTrafficLights() }
   func windowWillEnterFullScreen(_ notification: Notification) {
     fullScreen = true
@@ -495,7 +525,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
   func close(tab: Tab) {
     guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
-    if tab.browser.url != "about:blank" { closedURLs.append(tab.browser.url) }
+    let views = [tab.devtools?.view, tab.browser.view].compactMap { $0 }
+    if tab.browser.url != "about:blank" { windows.closed.append(tab.browser.url) }
     tab.devtools?.close()
     tab.devtools = nil
     tab.browser.close()
@@ -503,12 +534,89 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     if tabs.isEmpty {
       activeIndex = -1
       syncStrip()
-      saveSession()
-      window?.close()
+      // The last tab of the last window quits Kan, as it always has.
+      windows.all.count > 1 ? dismiss(closing: views) : window?.close()
       return
     }
     if index < activeIndex || activeIndex >= tabs.count { activeIndex -= 1 }
     select(index: max(0, min(activeIndex, tabs.count - 1)))
+  }
+
+  /// Close the window with its tabs (they can be reopened, as closed tabs).
+  /// The last window quits Kan instead, which keeps its tabs for next time.
+  func closeWindow() {
+    guard windows.all.count > 1 else { return NSApp.terminate(nil) }
+    // DevTools before their page, as when a tab closes.
+    let browsers = tabs.flatMap { [$0.devtools].compactMap { $0 } + [$0.browser] }
+    windows.closed += tabs.map(\.browser.url).filter { $0 != "about:blank" }
+    let views = browsers.compactMap(\.view)
+    browsers.forEach { $0.close() }
+    tabs = []
+    activeIndex = -1
+    dismiss(closing: views)
+  }
+
+  /// A window with no tabs left goes at once from Windows. CEF finishes
+  /// closing a page by taking its view out of the window (DoClose); the
+  /// window, which holds those views, is closed only after that: freed
+  /// earlier, Chromium crashes.
+  private func dismiss(closing views: [NSView] = [], creating: [KanBrowser] = []) {
+    let views = views + [sidePanel.browser?.view].compactMap { $0 }
+    activeTime.stop()
+    sidePanel.close()
+    devTools.setShown(false)  // DevTools in a separate window go with it
+    windows.remove(self)
+    window?.orderOut(nil)
+    let deadline = Date().addingTimeInterval(3)
+    Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { timer in
+      let done = views.allSatisfy { $0.superview == nil } && creating.allSatisfy { $0.view != nil || !$0.loaded }
+      guard done || Date() > deadline else { return }
+      timer.invalidate()
+      self.window?.close()  // the timer kept self until now
+    }
+  }
+
+  /// Take tabs out of this window, to show them in another (Windows.move):
+  /// their browsers stay as they are. A window left empty closes.
+  func detach(_ leaving: [Tab]) {
+    let active = activeTab
+    let index = activeIndex
+    tabs.removeAll { tab in leaving.contains { $0 === tab } }
+    guard !tabs.isEmpty else {
+      activeIndex = -1
+      // A page still being created is made in this window first (didCreate
+      // then moves it); the window waits for that.
+      return dismiss(creating: leaving.map(\.browser).filter { $0.loaded && $0.view == nil })
+    }
+    if let active, let kept = tabs.firstIndex(where: { $0 === active }) {
+      activeIndex = kept
+      syncStrip()
+    } else {
+      activeIndex = -1
+      select(index: min(index, tabs.count - 1))
+    }
+  }
+
+  /// Show tabs from another window here, after this window's tabs, and show
+  /// the last of them. They leave their groups unless `keepGroups`; links
+  /// they open start a new run.
+  func attach(_ arriving: [Tab], keepGroups: Bool) {
+    for tab in arriving {
+      tab.browser.setHidden(true)
+      tab.browser.move(toParent: content)
+      tab.browser.delegate = self
+      if let devtools = tab.devtools {
+        devtools.move(toParent: devTools.host)
+        devtools.delegate = self
+      }
+      if !keepGroups { tab.group = nil }
+      tab.opener = nil
+      tab.inOpenerRun = false
+    }
+    rearrange { place(arriving) { rest in rest.count } }
+    if let last = arriving.last, let shown = tabs.firstIndex(where: { $0 === last }) { select(index: shown) }
+    // Their DevTools show this window's dock side.
+    if arriving.contains(where: { $0.devtools != nil }) { syncFrontendDockSide() }
   }
 
   func closeAll() {
@@ -527,7 +635,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     strip.setTabs(models, groups: groupModels, activeId: activeTab?.id)
     sidebar.setTabs(models, groups: groupModels, activeId: activeTab?.id)
     pluginEvents.groupsChanged()  // first: it sets groupedBy, which the session keeps
-    saveSession()
+    windows.save()
   }
 
   private func updateToolbar() {
@@ -548,25 +656,24 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
   // MARK: Session
 
-  var session: SessionStore.Session {
+  var session: SessionStore.Window {
     let kept = tabs.filter { !$0.browser.url.isEmpty }
     let active = activeTab.flatMap { a in kept.firstIndex { $0 === a } } ?? 0
     let groups = self.groups
-    return SessionStore.Session(
+    return SessionStore.Window(
       tabs: kept.map { tab in
         SessionStore.Entry(url: tab.browser.url, title: tab.browser.title,
                            group: tab.group.flatMap { g in groups.firstIndex { $0 === g } },
                            groupedBy: tab.groupedBy)
       },
       active: active,
-      groups: groups.map { SessionStore.Group(name: $0.name, color: $0.color.rawValue, collapsed: $0.collapsed) })
+      groups: groups.map { SessionStore.Group(name: $0.name, color: $0.color.rawValue, collapsed: $0.collapsed) },
+      frame: window?.frame)
   }
-
-  private func saveSession() { SessionStore.save(session) }
 
   /// Only the active tab loads; the others start their renderer when first
   /// shown, so a large session opens instantly and uses little memory.
-  func restore(_ session: SessionStore.Session) {
+  func restore(_ session: SessionStore.Window) {
     restoring = true
     defer { restoring = false }
     let active = min(max(session.active, 0), session.tabs.count - 1)
@@ -824,56 +931,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     }
   }
 
-  // MARK: Memory
-
-  private var memoryPressure: DispatchSourceMemoryPressure?
-  private var relievingPressure = false
-
-  /// Free background tabs' renderers only when macOS reports critical memory
-  /// pressure, as Chrome does: one tab at a time, least recently used first,
-  /// until the pressure is gone. Otherwise tabs stay loaded.
-  func startDiscarding() {
-    let source = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
-    source.setEventHandler { [weak self, weak source] in
-      guard let self, let event = source?.data else { return }
-      let started = !self.relievingPressure && event.contains(.critical)
-      self.relievingPressure = event.contains(.critical)
-      if started { self.discardNextTab() }  // one chain at a time
-    }
-    source.resume()
-    memoryPressure = source
-  }
-
-  /// While the pressure lasts, discard a tab every few seconds.
-  private func discardNextTab() {
-    guard relievingPressure else { return }
-    discardOne { [weak self] tab in
-      guard tab != nil else { return }  // nothing left to discard
-      DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self?.discardNextTab() }
-    }
-  }
-
-  /// Discard the least recently used background tab that can go (Chrome's
-  /// urgent discard, also on chrome://discards). Calls back with the tab, or
-  /// nil if every tab must stay.
-  func discardOne(_ done: @escaping (Tab?) -> Void) {
-    // A tab with DevTools open is being debugged; discarding would cut it off.
-    var candidates = tabs.filter { $0 !== activeTab && $0.browser.loaded && $0.devtools == nil }
-      .sorted { $0.lastActive < $1.lastActive }
-    func tryNext() {
-      guard !candidates.isEmpty else { return done(nil) }
-      let tab = candidates.removeFirst()
-      canDiscard(tab) { [weak self] ok in
-        guard let self else { return }
-        if ok, self.tabs.contains(where: { $0 === tab }), tab !== self.activeTab, tab.browser.discard() {
-          done(tab)
-        } else {
-          tryNext()
-        }
-      }
-    }
-    tryNext()
-  }
+  // MARK: Memory (Windows discards under pressure)
 
   /// A visit belongs to the day it started. Looking again on a later day at
   /// a page a tab kept (left open overnight, restored at launch) starts a
@@ -897,7 +955,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   /// Chrome keeps a tab loaded when discarding would lose something: media
   /// playing, a call (camera or microphone), or a form being filled in. A
   /// page that cannot answer in time is kept too.
-  private func canDiscard(_ tab: Tab, _ done: @escaping (Bool) -> Void) {
+  static func canDiscard(_ tab: Tab, _ done: @escaping (Bool) -> Void) {
     guard !tab.browser.capturingMedia else { return done(false) }
     let check = """
       (() => {
@@ -931,7 +989,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     strip.update(tab.model)
     sidebar.update(tab.model)
     if tab === activeTab { updateToolbar() }
-    saveSession()
+    windows.save()
     pluginEvents.tabUpdated(tab)
   }
 
@@ -1067,11 +1125,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     openTab(url: "about:blank", foreground: true, after: activeTab, group: group)
   }
 
-  var canReopenClosedTab: Bool { !closedURLs.isEmpty }
+  var canReopenClosedTab: Bool { !windows.closed.isEmpty }
 
+  /// The most recently closed tab, in any window, opened again here.
   @discardableResult
   func reopenClosedTab() -> Tab? {
-    guard let url = closedURLs.popLast() else { return nil }
+    guard let url = windows.closed.popLast() else { return nil }
     return openTab(url: url, foreground: true, after: activeTab, how: .restore)
   }
 

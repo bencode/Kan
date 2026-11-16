@@ -3,7 +3,8 @@ import CEFBridge
 import KanRPC
 
 final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate {
-  var window: BrowserWindowController!
+  let windows = Windows()
+  private var launched = false
   var server: RPCServer?
   /// Every command, run by menus, shortcuts, buttons and agents alike.
   var commands: Commands!
@@ -14,10 +15,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
   private var pendingURLs: [String] = []
 
   func applicationDidFinishLaunching(_ notification: Notification) {
-    window = BrowserWindowController()
     do {
       let history = try History(db: KanDB())
-      window.history = history
+      windows.history = history
       // Pages recorded before resources, or under another rule: class them
       // in the background, on a connection of its own.
       if history.classesAreStale() {
@@ -29,13 +29,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
     } catch {
       NSLog("[kan] history unavailable: \(error)")
     }
-    commands = Commands(window: window, config: config)
+    commands = Commands(windows: windows, config: config)
     menuTarget = CommandMenuTarget(commands: commands)
-    window.run = { [weak self] name, params in self?.menuTarget.run(name, params) }
-    window.shortcut = { [weak self] name, params in self?.menuTarget.shortcut(name, params) }
-    window.pluginCall = { [weak self] request, plugin, reply in
-      guard let self else { return reply(false, "kan.call is unavailable") }
-      commands.handlePluginCall(request, from: plugin, reply: reply)
+    // A window's buttons and plugin pages act on that window.
+    windows.configure = { [weak self] window in
+      window.run = { [weak self, unowned window] name, params in self?.menuTarget.run(name, params, in: window) }
+      window.shortcut = { [weak self] name, params in self?.menuTarget.shortcut(name, params) }
+      window.pluginCall = { [weak self, unowned window] request, plugin, reply in
+        guard let self else { return reply(false, "kan.call is unavailable") }
+        commands.handlePluginCall(request, from: plugin, window: window, reply: reply)
+      }
     }
     Backgrounds.shared.pluginCall = { [weak self] request, plugin, reply in
       guard let self else { return reply(false, "kan.call is unavailable") }
@@ -44,13 +47,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
     NSApp.mainMenu = buildMenu()
     // Always restore the previous session first; URLs given on the command
     // line open as extra tabs, like links opened from another app.
-    if let session = SessionStore.load() { window.restore(session) }
+    if let session = SessionStore.load() { windows.restore(session) }
+    if windows.all.isEmpty { _ = windows.make() }
+    launched = true
     let urls = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }.map(AddressInput.resolve)
     openLinks(urls + pendingURLs)  // from other apps or the command line
     pendingURLs = []
-    if window.tabs.isEmpty { window.openTab(url: "about:blank", foreground: true) }
-    window.startDiscarding()
-    window.showWindow(nil)
+    if let first = windows.current, first.tabs.isEmpty { first.openTab(url: "about:blank", foreground: true) }
+    windows.startDiscarding()
+    // Behind to front, so the one used last is in front and key.
+    windows.all.reversed().forEach { $0.showWindow(nil) }
     NSApp.activate(ignoringOtherApps: true)
 
     do {
@@ -61,16 +67,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
   }
 
   /// Links and HTML files from other apps (Kan as the default browser). Each
-  /// opens in a new tab and the last one is shown, as in Chrome.
+  /// opens in a new tab of the window used last and the last one is shown,
+  /// as in Chrome.
   func application(_ application: NSApplication, open urls: [URL]) {
     let links = urls.map(\.absoluteString)
-    guard window != nil else { pendingURLs += links; return }  // still launching
+    guard launched else { pendingURLs += links; return }
     openLinks(links)
-    window.showWindow(nil)
+    windows.current?.showWindow(nil)
     NSApp.activate(ignoringOtherApps: true)
   }
 
   private func openLinks(_ urls: [String]) {
+    guard let window = windows.current else { return }
     for (i, url) in urls.enumerated() {
       window.openTab(url: url, foreground: i == urls.count - 1, how: .external)
     }
@@ -118,9 +126,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
     guard !quitting else { return }
     quitting = true
     server?.stop()
-    SessionStore.saveNow(window.session)
+    SessionStore.saveNow(windows.session)
     Backgrounds.shared.closeAll()
-    window.closeAll()
+    windows.all.forEach { $0.closeAll() }
     let deadline = Date().addingTimeInterval(3)
     let timer = Timer(timeInterval: 0.02, repeats: true) { timer in
       guard KanCEF.liveBrowserCount() == 0 || Date() > deadline else { return }
@@ -181,9 +189,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
     ])
     submenu("File", [
       command("tab.open", [:], "t"),
+      command("window.new", [:], "n"),
       command("tab.reopen", [:], "T"),
       command("window.address", [:], "l"),
       .separator(),
+      command("window.close", [:], "W"),
       command("tab.close", [:], "w"),
     ])
     submenu("Edit", [
@@ -289,9 +299,10 @@ final class CommandMenuTarget: NSObject, NSMenuItemValidation {
     return item
   }
 
-  /// Run a command; failures beep, as a menu command that cannot run would.
-  func run(_ name: String, _ args: [String: Any]) {
-    commands.handle(method: name, params: args, caller: .human) { result in
+  /// Run a command, in a window's buttons on that window (menus: the window
+  /// used last); failures beep, as a menu command that cannot run would.
+  func run(_ name: String, _ args: [String: Any], in window: BrowserWindowController? = nil) {
+    commands.handle(method: name, params: args, caller: .human, window: window) { result in
       if case .failure(let error) = result {
         NSLog("[kan] \(name): \(error.message)")
         NSSound.beep()

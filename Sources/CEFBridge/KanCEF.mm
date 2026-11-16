@@ -615,6 +615,22 @@ class KanFaviconCallback : public CefDownloadImageCallback {
   return browser_ ? (__bridge NSView *)browser_->GetHost()->GetWindowHandle() : nil;
 }
 
+- (void)moveToParent:(NSView *)parent {
+  parent_ = parent;
+  NSView *view = [self view];
+  if (!view) return;
+  if (browser_) browser_->GetHost()->NotifyMoveOrResizeStarted();
+  [view removeFromSuperview];
+  view.frame = parent.bounds;
+  view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  [parent addSubview:view];
+  if (browser_) {
+    // The new window may be on a screen of another scale.
+    browser_->GetHost()->WasResized();
+    browser_->GetHost()->NotifyScreenInfoChanged();
+  }
+}
+
 - (void)didCreate:(CefRefPtr<CefBrowser>)browser {
   browser_ = browser;
   creating_ = NO;
@@ -626,6 +642,11 @@ class KanFaviconCallback : public CefDownloadImageCallback {
   devtoolsRegistration_ =
       browser->GetHost()->AddDevToolsMessageObserver(new KanDevToolsObserver(self));
   NSView *view = [self view];
+  // Moved to another window while being created: CEF made it in the old one.
+  if (parent_ && view.superview != parent_) {
+    [view removeFromSuperview];
+    [parent_ addSubview:view];
+  }
   view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   view.frame = parent_.bounds;
   view.hidden = hidden_;

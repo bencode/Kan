@@ -58,6 +58,11 @@ public struct Param: Sendable {
 
   /// The tab a page command acts on; the visible tab when omitted.
   static let tab = Param.option("tab", "tab id (default: the tab the user sees)", kind: .int)
+
+  /// The window a window command acts on; the one the person used last when
+  /// omitted (for a plugin page, its own window).
+  static let window = Param.option("window", "window id, from kan window list (default: the one used last)",
+                                   kind: .int)
 }
 
 /// Chrome's tab group colors, in order (KanApp maps them to colors).
@@ -75,7 +80,7 @@ public enum CommandTable {
     ("group", "tab groups, as in Chrome: name, color, collapse"),
     ("history", "visited pages, recorded in kan.db"),
     ("omnibox", "the address bar's suggestions"),
-    ("window", "the browser window"),
+    ("window", "browser windows: list, new, close, show"),
     ("panel", "the side panel: a plugin beside the page"),
     ("plugin", "plugins' backgrounds: functions Kan runs on events"),
     ("cdp", "raw Chrome DevTools Protocol"),
@@ -83,7 +88,9 @@ public enum CommandTable {
 
   public static let all: [CommandSpec] = [
     CommandSpec("app.info", "About Kan",
-                "version, CDP port, default browser, library (the folder for files worth keeping)", interactive: false),
+                "version, CDP port, default browser, library (the folder for files worth keeping); the window "
+                  + "(the caller's, else the one used last) with its side panel and attention",
+                [.window], interactive: false),
     CommandSpec("app.config", "Settings", "the settings file (path, values, any error); edit it to change settings",
                 interactive: false),
     CommandSpec("app.plugins", "Plugins",
@@ -92,31 +99,38 @@ public enum CommandTable {
                   + "kan.call(method, params)", interactive: false),
     CommandSpec("app.commands", "All Commands", "this table: every command with its parameters", interactive: false),
     CommandSpec("app.key", "Press Keys", "press a shortcut in Kan as a keyboard would",
-                [.positional("keys", "e.g. cmd+t, cmd+shift+t, cmd+opt+i")], interactive: false),
+                [.positional("keys", "e.g. cmd+t, cmd+shift+t, cmd+opt+i"), .window], interactive: false),
     CommandSpec("app.default-browser", "Make Kan the Default Browser",
                 "ask macOS to make Kan the default browser (the user confirms)"),
 
-    CommandSpec("tab.list", "List Tabs", "all tabs: id, url, title, state, active", interactive: false),
+    CommandSpec("tab.list", "List Tabs",
+                "tabs of every window (or one): id, url, title, state, window, active (the one its window shows)",
+                [.option("window", "only this window's tabs", kind: .int)], interactive: false),
     CommandSpec("tab.open", "New Tab", "open a tab next to the visible one; without url, a blank tab for typing",
                 [.positional("url", "address, file path or search words", required: false),
                  .option("background", "do not show it", kind: .bool),
-                 .option("group", "open it in this group", kind: .int)], alias: "open"),
+                 .option("group", "open it in this group (in its window)", kind: .int), .window], alias: "open"),
     CommandSpec("tab.show", "Show Tab", "show a tab to the user",
                 [.positional("tab", "tab id", kind: .int)], alias: "show", interactive: false),
     CommandSpec("tab.close", "Close Tab", "close a tab",
                 [.positional("tab", "tab id (default: visible)", kind: .int, required: false)]),
-    CommandSpec("tab.reopen", "Reopen Closed Tab", "reopen the most recently closed tab"),
-    CommandSpec("tab.next", "Select Next Tab", "show the tab to the right"),
-    CommandSpec("tab.previous", "Select Previous Tab", "show the tab to the left"),
+    CommandSpec("tab.reopen", "Reopen Closed Tab", "reopen the most recently closed tab (of any window) in a window",
+                [.window]),
+    CommandSpec("tab.next", "Select Next Tab", "show the tab to the right", [.window]),
+    CommandSpec("tab.previous", "Select Previous Tab", "show the tab to the left", [.window]),
     CommandSpec("tab.select", "Select Tab", "show the tab at a position (9 = last), as Cmd+1…9",
-                [.positional("index", "1-based position", kind: .int)], interactive: false),
+                [.positional("index", "1-based position", kind: .int), .window], interactive: false),
     CommandSpec("tab.move", "Move Tab", "move a tab to a position (0-based, among the other tabs); between two tabs "
-                  + "of a group it joins the group, as in Chrome, unless --group or --ungroup says otherwise",
-                [.positional("tab", "tab id", kind: .int), .positional("index", "new position", kind: .int),
-                 .option("group", "put it in this group", kind: .int), .option("ungroup", "keep it out of groups", kind: .bool)],
+                  + "of a group it joins the group, as in Chrome, unless --group or --ungroup says otherwise. With "
+                  + "--window, into that window as it is (no reload), out of its group, at the end without index",
+                [.positional("tab", "tab id", kind: .int),
+                 .positional("index", "new position (required without --window)", kind: .int, required: false),
+                 .option("group", "put it in this group", kind: .int), .option("ungroup", "keep it out of groups", kind: .bool),
+                 .option("window", "move it into this window", kind: .int)],
                 interactive: false),
-    CommandSpec("tab.search", "Search Tabs…", "find open tabs by title or address; the person gets Chrome's search popover",
-                [.positional("query", "words to match (default: all tabs)", required: false)]),
+    CommandSpec("tab.search", "Search Tabs…", "find a window's open tabs by title or address; the person gets "
+                  + "Chrome's search popover",
+                [.positional("query", "words to match (default: all tabs)", required: false), .window]),
     CommandSpec("tab.discard", "Discard Tab",
                 "free a background tab's renderer; it reloads when shown or used. Without tab: what memory "
                   + "pressure does, the least recently used tab not playing media, in a call or holding form "
@@ -149,11 +163,15 @@ public enum CommandTable {
     CommandSpec("devtools.inspect", "Inspect Elements", "DevTools on Elements with the element picker toggled", [.tab]),
     CommandSpec("devtools.console", "JavaScript Console", "DevTools on the Console panel", [.tab]),
 
-    CommandSpec("group.list", "List Groups", "all groups: id, name, color, collapsed, tabs", interactive: false),
-    CommandSpec("group.create", "Add Tab to New Group", "put tabs in a new group, gathered where the first one is",
+    CommandSpec("group.list", "List Groups", "groups of every window (or one): id, name, color, collapsed, tabs, window",
+                [.option("window", "only this window's groups", kind: .int)], interactive: false),
+    CommandSpec("group.create", "Add Tab to New Group",
+                "put tabs in a new group, gathered where the first one is (tabs in other windows move there)",
                 [.positional("tabs", "tab ids (default: the visible tab)", kind: .ints, required: false),
-                 .option("name", "group name"), .option("color", "group color", kind: .choice(GroupColors.all))]),
-    CommandSpec("group.add", "Add Tab to Group", "move tabs into a group, after its last tab",
+                 .option("name", "group name"), .option("color", "group color", kind: .choice(GroupColors.all)),
+                 .window]),
+    CommandSpec("group.add", "Add Tab to Group",
+                "move tabs into a group, after its last tab (tabs in other windows move to the group's)",
                 [.positional("group", "group id", kind: .int),
                  .positional("tabs", "tab ids (default: the visible tab)", kind: .ints, required: false)],
                 interactive: false),
@@ -219,23 +237,41 @@ public enum CommandTable {
 
     CommandSpec("omnibox.suggest", "Suggest", "what the address bar suggests for this text, ranked as shown: "
                   + "inline completion and rows (address, search, open tab, command, history); start with > for commands",
-                [.positional("text", "what the person typed")], interactive: false),
+                [.positional("text", "what the person typed"), .window], interactive: false),
 
-    CommandSpec("window.shot", "Screenshot Window", "PNG of the whole Kan window as the user sees it",
-                [.positional("path", "output file")], interactive: false),
-    CommandSpec("window.address", "Open Location…", "put the cursor in the address bar"),
-    CommandSpec("window.tabs-vertical", "Show Tabs Vertically", "tabs in a sidebar on the left, or back in the strip",
+    CommandSpec("window.list", "List Windows",
+                "windows, the one used last first: id, current, active (the tab it shows), tabs, groups",
+                interactive: false),
+    CommandSpec("window.new", "New Window",
+                "open a window: with a url or a blank tab, or with tabs or a group moved from other windows as "
+                  + "they are (no reload); it becomes the one used last",
+                [.positional("url", "address, file path or search words", required: false),
+                 .option("tabs", "move these tabs into it", kind: .ints),
+                 .option("group", "move this whole group into it", kind: .int)]),
+    CommandSpec("window.close", "Close Window",
+                "close a window and its tabs (Reopen Closed Tab brings them back); the last window quits Kan, "
+                  + "keeping its tabs for next time",
+                [.window]),
+    CommandSpec("window.show", "Show Window", "bring a window to the front; it becomes the one used last",
+                [.positional("window", "window id", kind: .int)], interactive: false),
+    CommandSpec("window.shot", "Screenshot Window", "PNG of a whole Kan window as the user sees it",
+                [.positional("path", "output file"), .window], interactive: false),
+    CommandSpec("window.address", "Open Location…", "put the cursor in the address bar", [.window]),
+    CommandSpec("window.tabs-vertical", "Show Tabs Vertically",
+                "tabs in a sidebar on the left, or back in the strip (every window)",
                 [.option("on", "true or false (default: switch)", kind: .bool)]),
-    CommandSpec("window.tabs-collapse", "Collapse Vertical Tabs", "the tab sidebar as a narrow column of icons, or full width",
+    CommandSpec("window.tabs-collapse", "Collapse Vertical Tabs",
+                "the tab sidebar as a narrow column of icons, or full width (every window)",
                 [.option("on", "true or false (default: switch)", kind: .bool)]),
 
     CommandSpec("panel.open", "Open Side Panel",
                 "show a plugin's side panel right of the page (default: the one used last, else side_panel "
                   + "in config.json); "
-                  + "it stays while tabs change, and its commands act on the tab the user sees",
-                [.positional("plugin", "plugin id, from kan app plugins", required: false)], interactive: false),
-    CommandSpec("panel.close", "Close Side Panel", "hide the side panel", interactive: false),
-    CommandSpec("panel.toggle", "Show Side Panel", "open or close the side panel"),
+                  + "it stays while tabs change, and its commands act on the tab its window shows",
+                [.positional("plugin", "plugin id, from kan app plugins", required: false), .window],
+                interactive: false),
+    CommandSpec("panel.close", "Close Side Panel", "hide the side panel", [.window], interactive: false),
+    CommandSpec("panel.toggle", "Show Side Panel", "open or close the side panel", [.window]),
 
     CommandSpec("plugin.run", "Run Plugin Background",
                 "run a plugin's background once on an event, with real effects (to try it on a running Kan); "

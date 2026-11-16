@@ -4,8 +4,10 @@ export type Tab = {
   id: number;
   url: string;
   title: string;
-  /** The tab the person sees. */
+  /** The tab its window shows. */
   active: boolean;
+  /** The window it is in (BrowserWindow.id). */
+  window: number;
   /** ok | crashed | unresponsive */
   state: string;
   loading: boolean;
@@ -26,6 +28,21 @@ export type Group = {
   collapsed: boolean;
   /** Tab ids, in order. */
   tabs: number[];
+  /** The window its tabs are in. */
+  window: number;
+};
+
+/** A browser window, as window.list shows it. */
+export type BrowserWindow = {
+  id: number;
+  /** The one the person used last: commands without --window act on it. */
+  current: boolean;
+  /** The tab it shows. */
+  active: number | null;
+  /** Tab ids, in order. */
+  tabs: number[];
+  /** Group ids, in order. */
+  groups: number[];
 };
 
 /** What pages are part of (a repository, a workspace, a project), as Kan
@@ -134,6 +151,8 @@ export type AppInfo = {
   library: string;
   tabsVertical: boolean;
   tabsCollapsed: boolean;
+  /** The caller's window (a plugin page's own), else the one used last; panel and attention are its. */
+  window: number;
   /** The plugin in the side panel. */
   panel: string | null;
   panelOpen: boolean;

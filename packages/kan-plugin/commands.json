@@ -1,8 +1,16 @@
 [
   {
     "name": "app.info",
-    "params": [],
-    "summary": "version, CDP port, default browser, library (the folder for files worth keeping)",
+    "params": [
+      {
+        "name": "window",
+        "positional": false,
+        "required": false,
+        "summary": "window id, from kan window list (default: the one used last)",
+        "type": "int"
+      }
+    ],
+    "summary": "version, CDP port, default browser, library (the folder for files worth keeping); the window (the caller's, else the one used last) with its side panel and attention",
     "title": "About Kan"
   },
   {
@@ -32,6 +40,13 @@
         "required": true,
         "summary": "e.g. cmd+t, cmd+shift+t, cmd+opt+i",
         "type": "string"
+      },
+      {
+        "name": "window",
+        "positional": false,
+        "required": false,
+        "summary": "window id, from kan window list (default: the one used last)",
+        "type": "int"
       }
     ],
     "summary": "press a shortcut in Kan as a keyboard would",
@@ -45,8 +60,16 @@
   },
   {
     "name": "tab.list",
-    "params": [],
-    "summary": "all tabs: id, url, title, state, active",
+    "params": [
+      {
+        "name": "window",
+        "positional": false,
+        "required": false,
+        "summary": "only this window's tabs",
+        "type": "int"
+      }
+    ],
+    "summary": "tabs of every window (or one): id, url, title, state, window, active (the one its window shows)",
     "title": "List Tabs"
   },
   {
@@ -71,7 +94,14 @@
         "name": "group",
         "positional": false,
         "required": false,
-        "summary": "open it in this group",
+        "summary": "open it in this group (in its window)",
+        "type": "int"
+      },
+      {
+        "name": "window",
+        "positional": false,
+        "required": false,
+        "summary": "window id, from kan window list (default: the one used last)",
         "type": "int"
       }
     ],
@@ -109,19 +139,43 @@
   },
   {
     "name": "tab.reopen",
-    "params": [],
-    "summary": "reopen the most recently closed tab",
+    "params": [
+      {
+        "name": "window",
+        "positional": false,
+        "required": false,
+        "summary": "window id, from kan window list (default: the one used last)",
+        "type": "int"
+      }
+    ],
+    "summary": "reopen the most recently closed tab (of any window) in a window",
     "title": "Reopen Closed Tab"
   },
   {
     "name": "tab.next",
-    "params": [],
+    "params": [
+      {
+        "name": "window",
+        "positional": false,
+        "required": false,
+        "summary": "window id, from kan window list (default: the one used last)",
+        "type": "int"
+      }
+    ],
     "summary": "show the tab to the right",
     "title": "Select Next Tab"
   },
   {
     "name": "tab.previous",
-    "params": [],
+    "params": [
+      {
+        "name": "window",
+        "positional": false,
+        "required": false,
+        "summary": "window id, from kan window list (default: the one used last)",
+        "type": "int"
+      }
+    ],
     "summary": "show the tab to the left",
     "title": "Select Previous Tab"
   },
@@ -133,6 +187,13 @@
         "positional": true,
         "required": true,
         "summary": "1-based position",
+        "type": "int"
+      },
+      {
+        "name": "window",
+        "positional": false,
+        "required": false,
+        "summary": "window id, from kan window list (default: the one used last)",
         "type": "int"
       }
     ],
@@ -152,8 +213,8 @@
       {
         "name": "index",
         "positional": true,
-        "required": true,
-        "summary": "new position",
+        "required": false,
+        "summary": "new position (required without --window)",
         "type": "int"
       },
       {
@@ -169,9 +230,16 @@
         "required": false,
         "summary": "keep it out of groups",
         "type": "bool"
+      },
+      {
+        "name": "window",
+        "positional": false,
+        "required": false,
+        "summary": "move it into this window",
+        "type": "int"
       }
     ],
-    "summary": "move a tab to a position (0-based, among the other tabs); between two tabs of a group it joins the group, as in Chrome, unless --group or --ungroup says otherwise",
+    "summary": "move a tab to a position (0-based, among the other tabs); between two tabs of a group it joins the group, as in Chrome, unless --group or --ungroup says otherwise. With --window, into that window as it is (no reload), out of its group, at the end without index",
     "title": "Move Tab"
   },
   {
@@ -183,9 +251,16 @@
         "required": false,
         "summary": "words to match (default: all tabs)",
         "type": "string"
+      },
+      {
+        "name": "window",
+        "positional": false,
+        "required": false,
+        "summary": "window id, from kan window list (default: the one used last)",
+        "type": "int"
       }
     ],
-    "summary": "find open tabs by title or address; the person gets Chrome's search popover",
+    "summary": "find a window's open tabs by title or address; the person gets Chrome's search popover",
     "title": "Search Tabs…"
   },
   {
@@ -496,8 +571,16 @@
   },
   {
     "name": "group.list",
-    "params": [],
-    "summary": "all groups: id, name, color, collapsed, tabs",
+    "params": [
+      {
+        "name": "window",
+        "positional": false,
+        "required": false,
+        "summary": "only this window's groups",
+        "type": "int"
+      }
+    ],
+    "summary": "groups of every window (or one): id, name, color, collapsed, tabs, window",
     "title": "List Groups"
   },
   {
@@ -534,9 +617,16 @@
         "required": false,
         "summary": "group color",
         "type": "choice"
+      },
+      {
+        "name": "window",
+        "positional": false,
+        "required": false,
+        "summary": "window id, from kan window list (default: the one used last)",
+        "type": "int"
       }
     ],
-    "summary": "put tabs in a new group, gathered where the first one is",
+    "summary": "put tabs in a new group, gathered where the first one is (tabs in other windows move there)",
     "title": "Add Tab to New Group"
   },
   {
@@ -557,7 +647,7 @@
         "type": "ints"
       }
     ],
-    "summary": "move tabs into a group, after its last tab",
+    "summary": "move tabs into a group, after its last tab (tabs in other windows move to the group's)",
     "title": "Add Tab to Group"
   },
   {
@@ -943,10 +1033,79 @@
         "required": true,
         "summary": "what the person typed",
         "type": "string"
+      },
+      {
+        "name": "window",
+        "positional": false,
+        "required": false,
+        "summary": "window id, from kan window list (default: the one used last)",
+        "type": "int"
       }
     ],
     "summary": "what the address bar suggests for this text, ranked as shown: inline completion and rows (address, search, open tab, command, history); start with > for commands",
     "title": "Suggest"
+  },
+  {
+    "name": "window.list",
+    "params": [],
+    "summary": "windows, the one used last first: id, current, active (the tab it shows), tabs, groups",
+    "title": "List Windows"
+  },
+  {
+    "name": "window.new",
+    "params": [
+      {
+        "name": "url",
+        "positional": true,
+        "required": false,
+        "summary": "address, file path or search words",
+        "type": "string"
+      },
+      {
+        "name": "tabs",
+        "positional": false,
+        "required": false,
+        "summary": "move these tabs into it",
+        "type": "ints"
+      },
+      {
+        "name": "group",
+        "positional": false,
+        "required": false,
+        "summary": "move this whole group into it",
+        "type": "int"
+      }
+    ],
+    "summary": "open a window: with a url or a blank tab, or with tabs or a group moved from other windows as they are (no reload); it becomes the one used last",
+    "title": "New Window"
+  },
+  {
+    "name": "window.close",
+    "params": [
+      {
+        "name": "window",
+        "positional": false,
+        "required": false,
+        "summary": "window id, from kan window list (default: the one used last)",
+        "type": "int"
+      }
+    ],
+    "summary": "close a window and its tabs (Reopen Closed Tab brings them back); the last window quits Kan, keeping its tabs for next time",
+    "title": "Close Window"
+  },
+  {
+    "name": "window.show",
+    "params": [
+      {
+        "name": "window",
+        "positional": true,
+        "required": true,
+        "summary": "window id",
+        "type": "int"
+      }
+    ],
+    "summary": "bring a window to the front; it becomes the one used last",
+    "title": "Show Window"
   },
   {
     "name": "window.shot",
@@ -957,14 +1116,29 @@
         "required": true,
         "summary": "output file",
         "type": "string"
+      },
+      {
+        "name": "window",
+        "positional": false,
+        "required": false,
+        "summary": "window id, from kan window list (default: the one used last)",
+        "type": "int"
       }
     ],
-    "summary": "PNG of the whole Kan window as the user sees it",
+    "summary": "PNG of a whole Kan window as the user sees it",
     "title": "Screenshot Window"
   },
   {
     "name": "window.address",
-    "params": [],
+    "params": [
+      {
+        "name": "window",
+        "positional": false,
+        "required": false,
+        "summary": "window id, from kan window list (default: the one used last)",
+        "type": "int"
+      }
+    ],
     "summary": "put the cursor in the address bar",
     "title": "Open Location…"
   },
@@ -979,7 +1153,7 @@
         "type": "bool"
       }
     ],
-    "summary": "tabs in a sidebar on the left, or back in the strip",
+    "summary": "tabs in a sidebar on the left, or back in the strip (every window)",
     "title": "Show Tabs Vertically"
   },
   {
@@ -993,7 +1167,7 @@
         "type": "bool"
       }
     ],
-    "summary": "the tab sidebar as a narrow column of icons, or full width",
+    "summary": "the tab sidebar as a narrow column of icons, or full width (every window)",
     "title": "Collapse Vertical Tabs"
   },
   {
@@ -1005,20 +1179,43 @@
         "required": false,
         "summary": "plugin id, from kan app plugins",
         "type": "string"
+      },
+      {
+        "name": "window",
+        "positional": false,
+        "required": false,
+        "summary": "window id, from kan window list (default: the one used last)",
+        "type": "int"
       }
     ],
-    "summary": "show a plugin's side panel right of the page (default: the one used last, else side_panel in config.json); it stays while tabs change, and its commands act on the tab the user sees",
+    "summary": "show a plugin's side panel right of the page (default: the one used last, else side_panel in config.json); it stays while tabs change, and its commands act on the tab its window shows",
     "title": "Open Side Panel"
   },
   {
     "name": "panel.close",
-    "params": [],
+    "params": [
+      {
+        "name": "window",
+        "positional": false,
+        "required": false,
+        "summary": "window id, from kan window list (default: the one used last)",
+        "type": "int"
+      }
+    ],
     "summary": "hide the side panel",
     "title": "Close Side Panel"
   },
   {
     "name": "panel.toggle",
-    "params": [],
+    "params": [
+      {
+        "name": "window",
+        "positional": false,
+        "required": false,
+        "summary": "window id, from kan window list (default: the one used last)",
+        "type": "int"
+      }
+    ],
     "summary": "open or close the side panel",
     "title": "Show Side Panel"
   },

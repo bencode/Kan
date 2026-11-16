@@ -49,7 +49,9 @@
 
   async function refresh() {
     try {
-      tab = (await kan.tab.list()).find(t => t.active) ?? null;
+      // The tab this panel's window shows (each window has its own panel).
+      const { window } = await kan.app.info();
+      tab = (await kan.tab.list({ window })).find(t => t.active) ?? null;
       error = "";
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);

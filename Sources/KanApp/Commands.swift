@@ -41,7 +41,7 @@ enum Caller {
 /// Menus, shortcuts and agents all come through `handle`, so anything a
 /// person can do in Kan, an agent can do, and the other way round.
 final class Commands {
-  let window: BrowserWindowController
+  let windows: Windows
   let config: Config
   static let defaultTimeout: TimeInterval = 30
   /// Timeout for CDP calls made while handling the current request. Requests
@@ -60,6 +60,9 @@ final class Commands {
   struct Call {
     let params: [String: Any]
     let caller: Caller
+    /// The caller's window: a plugin page's own, a window's buttons'; nil
+    /// for agents, menus and backgrounds (the window used last).
+    let window: BrowserWindowController?
     let reply: Reply
 
     func string(_ key: String) -> String? { params[key] as? String }
@@ -71,8 +74,8 @@ final class Commands {
 
   private var handlers: [String: Handler] = [:]
 
-  init(window: BrowserWindowController, config: Config) {
-    self.window = window
+  init(windows: Windows, config: Config) {
+    self.windows = windows
     self.config = config
     register()
     assert(Set(handlers.keys) == Set(CommandTable.byName.keys),
@@ -82,7 +85,8 @@ final class Commands {
 
   // MARK: Dispatch
 
-  func handle(method: String, params: [String: Any], caller: Caller, reply: @escaping Reply) {
+  func handle(method: String, params: [String: Any], caller: Caller, window: BrowserWindowController? = nil,
+              reply: @escaping Reply) {
     guard let spec = CommandTable.byName[method], let handler = handlers[method] else {
       return reply(.failure(RPCError("unknown command \(method); see kan help")))
     }
@@ -95,7 +99,7 @@ final class Commands {
     Caller.current = caller
     defer { Caller.current = .human }
     do {
-      try handler.run(Call(params: checked, caller: caller, reply: reply))
+      try handler.run(Call(params: checked, caller: caller, window: window, reply: reply))
     } catch let error as RPCError {
       reply(.failure(error))
     } catch let error as KeyInput.ParseError {
@@ -108,7 +112,8 @@ final class Commands {
   /// `kan.call(method, params)` from a plugin page: the request is
   /// `{"method", "params"}`; the reply is the result as JSON, or the error
   /// message the CLI would print.
-  func handlePluginCall(_ request: String, from plugin: String, reply: @escaping (Bool, String) -> Void) {
+  func handlePluginCall(_ request: String, from plugin: String, window: BrowserWindowController? = nil,
+                        reply: @escaping (Bool, String) -> Void) {
     guard let object = (try? JSONSerialization.jsonObject(with: Data(request.utf8))) as? [String: Any],
           let method = object["method"] as? String else {
       return reply(false, "kan.call(method, params): bad request")
@@ -119,7 +124,7 @@ final class Commands {
     }
     let params = object["params"] as? [String: Any] ?? [:]
     let caller: Caller = object["gesture"] as? Bool == true ? .person(via: plugin) : .plugin(plugin)
-    handle(method: method, params: params, caller: caller) { result in
+    handle(method: method, params: params, caller: caller, window: window) { result in
       switch result {
       case .success(let value):
         guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed]) else {
@@ -151,15 +156,19 @@ final class Commands {
   // MARK: Commands
 
   private func register() {
-    let window = self.window, config = self.config
-    let active = { window.activeTab }
+    let windows = self.windows, config = self.config
+    // For menu items: the window the person uses.
+    let current = { windows.current }
+    let active = { windows.current?.activeTab }
 
     // app
-    on("app.info") { call in
+    on("app.info") { [unowned self] call in
+      let window = try self.window(call)
       call.reply(.success(["version": "0.0.1", "cdpPort": Int(cdpPort),
                            "defaultBrowser": AppDelegate.isDefaultBrowser,
                            "tabsVertical": window.tabsVertical, "tabsCollapsed": window.tabsCollapsed,
-                           "library": config.libraryURL.path, "panel": window.panelPlugin.map { $0 as Any } ?? NSNull(),
+                           "library": config.libraryURL.path, "window": window.id,
+                           "panel": window.panelPlugin.map { $0 as Any } ?? NSNull(),
                            "panelOpen": window.panelOpen,
                            "attention": window.activeTime.attention]))
     }
@@ -168,8 +177,8 @@ final class Commands {
     on("app.plugins") { call in
       call.reply(.success(["directory": Plugins.userDirectory.path, "plugins": Plugins.list()]))
     }
-    on("app.key") { call in
-      let events = try KeyInput.events(for: call.required("keys"), window: window.window)
+    on("app.key") { [unowned self] call in
+      let events = try KeyInput.events(for: call.required("keys"), window: try self.window(call).window)
       // Reply first: the shortcut may close tabs or quit the app.
       call.reply(.success(true))
       DispatchQueue.main.async { events.forEach { NSApp.sendEvent($0) } }
@@ -180,67 +189,96 @@ final class Commands {
     }
 
     // tab
-    on("tab.list") { [unowned self] call in call.reply(.success(window.tabs.map(self.describe))) }
+    on("tab.list") { [unowned self] call in
+      call.reply(.success(try self.listed(call).flatMap { window in window.tabs.map(window.describe) }))
+    }
     on("tab.open") { [unowned self] call in
+      // In a group: the group's window. Blank: cursor in the address bar.
+      let found = try call.int("group").map { try self.group($0) }
+      let window = try found?.window ?? self.window(call)
       guard let text = call.string("url") else {
-        // A blank tab, cursor in the address bar (in a group: New Tab in Group).
-        let group = try call.int("group").map { try self.group($0) }
-        return call.reply(.success(self.describe(window.newTab(in: group))))
+        return call.reply(.success(self.describe(window.newTab(in: found?.group))))
       }
-      let group = try call.int("group").map { try self.group($0) }
-      let tab = window.openTab(url: AddressInput.resolve(text), foreground: !call.flag("background"), after: active(),
-                               how: call.caller.how, actor: call.caller.actor, group: group)
+      let tab = window.openTab(url: AddressInput.resolve(text), foreground: !call.flag("background"),
+                               after: window.activeTab, how: call.caller.how, actor: call.caller.actor,
+                               group: found?.group)
       call.reply(.success(self.describe(tab)))
     }
     on("tab.show") { [unowned self] call in
       let tab = try self.target(call)
+      let window = try self.owner(tab)
       window.show(tab)
+      if window !== windows.current { self.bringToFront(window) }
       call.reply(.success(self.describe(tab)))
     }
     on("tab.close", enabled: { _ in active() != nil }) { [unowned self] call in
       let tab = try self.target(call)
-      window.close(tab: tab)
+      try self.owner(tab).close(tab: tab)
       call.reply(.success(["closed": tab.id]))
     }
-    on("tab.reopen", enabled: { _ in window.canReopenClosedTab }) { [unowned self] call in
-      guard let tab = window.reopenClosedTab() else { throw RPCError("no closed tab") }
+    on("tab.reopen", enabled: { _ in current()?.canReopenClosedTab == true }) { [unowned self] call in
+      guard let tab = try self.window(call).reopenClosedTab() else { throw RPCError("no closed tab") }
       call.reply(.success(self.describe(tab)))
     }
-    on("tab.next", enabled: { _ in window.tabs.count > 1 }) { [unowned self] call in
+    on("tab.next", enabled: { _ in (current()?.tabs.count ?? 0) > 1 }) { [unowned self] call in
+      let window = try self.window(call)
       window.selectTab(offset: 1)
-      call.reply(.success(active().map(self.describe) ?? NSNull()))
+      call.reply(.success(window.activeTab.map(self.describe) ?? NSNull()))
     }
-    on("tab.previous", enabled: { _ in window.tabs.count > 1 }) { [unowned self] call in
+    on("tab.previous", enabled: { _ in (current()?.tabs.count ?? 0) > 1 }) { [unowned self] call in
+      let window = try self.window(call)
       window.selectTab(offset: -1)
-      call.reply(.success(active().map(self.describe) ?? NSNull()))
+      call.reply(.success(window.activeTab.map(self.describe) ?? NSNull()))
     }
     on("tab.select") { [unowned self] call in
+      let window = try self.window(call)
       let index = call.int("index") ?? 1
       guard !window.tabs.isEmpty, index >= 1 else { throw RPCError("no tab at \(index)") }
       // As Cmd+1…9 in Chrome: 9 is always the last tab.
       window.select(index: index == 9 ? window.tabs.count - 1 : min(index, window.tabs.count) - 1)
-      call.reply(.success(active().map(self.describe) ?? NSNull()))
+      call.reply(.success(window.activeTab.map(self.describe) ?? NSNull()))
     }
     on("tab.move") { [unowned self] call in
       let tab = try self.target(call)
+      let found = try call.int("group").map { try self.group($0) }
+      let named = try call.int("window").map { id in
+        guard let window = windows.window(id: id) else { throw RPCError("no window \(id)") }
+        return window
+      }
+      guard named != nil || call.int("index") != nil else {
+        throw RPCError("give the new position, or --window to move it to another window")
+      }
+      if let found, let named, found.window !== named {
+        throw RPCError("group \(found.group.id) is in window \(found.window.id), not \(named.id)")
+      }
+      // Into another window first (a group's tabs are all in its window),
+      // at the end; an index then places it there, as within a window.
+      if let window = named ?? found?.window { windows.move([tab], to: window) }
+      let window = try self.owner(tab)
       let choice: BrowserWindowController.GroupChoice =
-        try call.int("group").map { .group(try self.group($0)) } ?? (call.flag("ungroup") ? .none : .auto)
-      window.moveTab(tab, to: call.int("index") ?? 0, group: choice)
+        found.map { .group($0.group) } ?? (call.flag("ungroup") ? .none : .auto)
+      if let index = call.int("index") {
+        window.moveTab(tab, to: index, group: choice)
+      } else if let group = found?.group {
+        window.addTabs([tab], to: group)
+      }
       call.reply(.success(self.describe(tab)))
     }
     on("tab.search") { [unowned self] call in
+      let window = try self.window(call)
       let matches = window.searchTabs(call.string("query") ?? "")
       if case .human = call.caller { window.showTabSearch() }
       call.reply(.success(matches.map(self.describe)))
     }
     on("tab.discard") { [unowned self] call in
       guard call.int("tab") != nil else {
-        return window.discardOne { tab in call.reply(.success(tab.map(self.describe) ?? NSNull())) }
+        return windows.discardOne { tab in call.reply(.success(tab.map(self.describe) ?? NSNull())) }
       }
       let tab = try self.target(call)
       guard tab.devtools == nil else { throw RPCError("tab \(tab.id) has DevTools open") }
       guard tab.browser.discard() else {
-        throw RPCError(tab === active() ? "cannot discard the visible tab" : "tab \(tab.id) is not loaded")
+        throw RPCError(tab === windows.owner(of: tab)?.activeTab ? "cannot discard the visible tab"
+                         : "tab \(tab.id) is not loaded")
       }
       call.reply(.success(self.describe(tab)))
     }
@@ -254,7 +292,7 @@ final class Commands {
       let searched = History.searchTerms(in: url) != nil && !text.contains("://")
       tab.intent = (searched && call.caller.how == .typed ? .search : call.caller.how, call.caller.actor)
       tab.browser.loadURL(url)
-      if case .human = call.caller, tab === active() { tab.browser.focus() }  // out of the address bar
+      if case .human = call.caller, tab === windows.owner(of: tab)?.activeTab { tab.browser.focus() }  // out of the address bar
       call.reply(.success(self.describe(tab)))
     }
     on("page.back", enabled: { _ in active()?.browser.canGoBack == true }) { [unowned self] call in
@@ -290,7 +328,7 @@ final class Commands {
       let tab = try self.target(call)
       guard tab.browser.loaded else { throw RPCError("tab \(tab.id) is not loaded; show it first") }
       let steps: [String: KanZoom] = ["in": .in, "out": .out, "reset": .reset]
-      window.zoom(tab, steps[call.required("zoom")] ?? .reset)
+      try self.owner(tab).zoom(tab, steps[call.required("zoom")] ?? .reset)
       call.reply(.success(self.describe(tab)))
     }
     on("page.text") { [unowned self] call in
@@ -315,12 +353,12 @@ final class Commands {
     }
     on("page.wait") { [unowned self] call in
       let tab = try self.target(call)
-      window.waitForPage(tab)
+      try self.owner(tab).waitForPage(tab)
       call.reply(.success(self.describe(tab)))
     }
     on("page.kill") { [unowned self] call in
       let tab = try self.target(call)
-      guard window.terminatePage(tab) else {
+      guard try self.owner(tab).terminatePage(tab) else {
         throw RPCError("tab \(tab.id) is not unresponsive (state: \(Commands.stateName(tab)))")
       }
       call.reply(.success(self.describe(tab)))
@@ -328,88 +366,100 @@ final class Commands {
     on("page.source", enabled: { _ in active().map(BrowserWindowController.canViewSource) ?? false }) {
       [unowned self] call in
       let tab = try self.target(call)
-      guard let source = window.viewSource(of: tab) else { throw RPCError("tab \(tab.id) has no source to show") }
+      guard let source = try self.owner(tab).viewSource(of: tab) else {
+        throw RPCError("tab \(tab.id) has no source to show")
+      }
       call.reply(.success(self.describe(source)))
     }
 
     // devtools
     on("devtools.open") { [unowned self] call in
       let tab = try self.target(call)
+      let window = try self.owner(tab)
       if let side = call.string("side").flatMap(DevToolsDock.Side.init(rawValue:)) { window.setDevToolsSide(side) }
       window.setDevTools(tab, open: true)
       call.reply(.success(["tab": tab.id, "side": window.devToolsSide.rawValue]))
     }
     on("devtools.close") { [unowned self] call in
       let tab = try self.target(call)
-      window.setDevTools(tab, open: false)
+      try self.owner(tab).setDevTools(tab, open: false)
       call.reply(.success(["tab": tab.id]))
     }
     on("devtools.toggle", enabled: { _ in active() != nil }) { [unowned self] call in
       let tab = try self.target(call)
       let open = tab.devtools == nil
-      window.setDevTools(tab, open: open)
+      try self.owner(tab).setDevTools(tab, open: open)
       call.reply(.success(["tab": tab.id, "open": open]))
     }
     on("devtools.inspect", enabled: { _ in active() != nil }) { [unowned self] call in
       let tab = try self.target(call)
-      window.inspectElements(in: tab)
+      try self.owner(tab).inspectElements(in: tab)
       call.reply(.success(["tab": tab.id]))
     }
     on("devtools.console", enabled: { _ in active() != nil }) { [unowned self] call in
       let tab = try self.target(call)
-      window.showConsole(in: tab)
+      try self.owner(tab).showConsole(in: tab)
       call.reply(.success(["tab": tab.id]))
     }
 
     // group
-    on("group.list") { [unowned self] call in call.reply(.success(window.groups.map(self.describe))) }
+    on("group.list") { [unowned self] call in
+      call.reply(.success(try self.listed(call).flatMap { window in window.groups.map { self.describe($0, in: window) } }))
+    }
     on("group.create", enabled: { _ in active() != nil }) { [unowned self] call in
-      let group = window.createGroup(try self.tabs(call), name: call.string("name") ?? "",
+      let tabs = try self.tabs(call)
+      let window = try self.gather(tabs)
+      let group = window.createGroup(tabs, name: call.string("name") ?? "",
                                      color: call.string("color").flatMap(GroupColor.init(rawValue:)))
-      call.reply(.success(self.describe(group)))
+      call.reply(.success(self.describe(group, in: window)))
     }
     on("group.add") { [unowned self] call in
-      let group = try self.group(call)
-      window.addTabs(try self.tabs(call), to: group)
-      call.reply(.success(self.describe(group)))
+      let (group, window) = try self.group(call)
+      let tabs = try self.tabs(call)
+      windows.move(tabs, to: window)
+      window.addTabs(tabs, to: group)
+      call.reply(.success(self.describe(group, in: window)))
     }
     on("group.remove", enabled: { _ in active()?.group != nil }) { [unowned self] call in
       let tabs = try self.tabs(call)
-      window.removeFromGroup(tabs)
+      for window in windows.all {
+        let here = tabs.filter { tab in window.tabs.contains { $0 === tab } }
+        if !here.isEmpty { window.removeFromGroup(here) }
+      }
       call.reply(.success(tabs.map(self.describe)))
     }
     on("group.move") { [unowned self] call in
-      let group = try self.group(call)
+      let (group, window) = try self.group(call)
       window.moveGroup(group, to: call.int("index") ?? 0)
-      call.reply(.success(self.describe(group)))
+      call.reply(.success(self.describe(group, in: window)))
     }
     on("group.rename") { [unowned self] call in
-      let group = try self.group(call)
+      let (group, window) = try self.group(call)
       window.renameGroup(group, call.string("name") ?? "")
-      call.reply(.success(self.describe(group)))
+      call.reply(.success(self.describe(group, in: window)))
     }
     on("group.color") { [unowned self] call in
-      let group = try self.group(call)
+      let (group, window) = try self.group(call)
       window.setColor(group, GroupColor(rawValue: call.required("color")) ?? group.color)
-      call.reply(.success(self.describe(group)))
+      call.reply(.success(self.describe(group, in: window)))
     }
     on("group.collapse") { [unowned self] call in
-      let group = try self.group(call)
+      let (group, window) = try self.group(call)
       window.setCollapsed(group, true)
-      call.reply(.success(self.describe(group)))
+      call.reply(.success(self.describe(group, in: window)))
     }
     on("group.expand") { [unowned self] call in
-      let group = try self.group(call)
+      let (group, window) = try self.group(call)
       window.setCollapsed(group, false)
-      call.reply(.success(self.describe(group)))
+      call.reply(.success(self.describe(group, in: window)))
     }
     on("group.ungroup") { [unowned self] call in
-      let group = try self.group(call)
+      let (group, window) = try self.group(call)
       window.ungroup(group)
       call.reply(.success(["ungrouped": group.id]))
     }
     on("group.close") { [unowned self] call in
-      let group = try self.group(call)
+      let (group, window) = try self.group(call)
       window.closeGroup(group)
       call.reply(.success(["closed": group.id]))
     }
@@ -434,13 +484,14 @@ final class Commands {
       var graph = try history.graph(center: center, depth: call.int("depth") ?? 2,
                                     since: call.int("since").map(Int64.init) ?? today,
                                     until: call.int("until").map(Int64.init), actor: call.string("by"))
-      // Pages already open, so a view or agent can show the tab instead,
-      // and what each page is part of.
+      // Pages already open (in any window), so a view or agent can show the
+      // tab instead, and what each page is part of.
       let nodes = graph["nodes"] as? [[String: Any]] ?? []
       let resources = try history.resources(ofPages: nodes.compactMap { $0["id"] as? Int64 })
+      let open = windows.all.flatMap(\.tabs)
       graph["nodes"] = nodes.map { node in
         var node = node
-        node["tabs"] = window.tabs.filter { $0.browser.url == node["url"] as? String }.map(\.id)
+        node["tabs"] = open.filter { $0.browser.url == node["url"] as? String }.map(\.id)
         node["resources"] = (node["id"] as? Int64).flatMap { resources[$0] } ?? []
         return node
       }
@@ -474,8 +525,8 @@ final class Commands {
       let history = try self.history()
       call.reply(.success(["deleted": try history.delete(url: call.required("url"))]))
     }
-    on("omnibox.suggest") { call in
-      call.reply(.success(window.omnibox.suggest(call.required("text")).json))
+    on("omnibox.suggest") { [unowned self] call in
+      call.reply(.success(try self.window(call).omnibox.suggest(call.required("text")).json))
     }
     on("history.stats") { [unowned self] call in
       let history = try self.history()
@@ -498,10 +549,42 @@ final class Commands {
     }
 
     // window
-    on("window.shot") { call in
+    on("window.list") { [unowned self] call in call.reply(.success(windows.all.map(self.describe))) }
+    on("window.new") { [unowned self] call in
+      let found = try call.int("group").map { try self.group($0) }
+      let tabs = try (call.params["tabs"] as? [Int]).map { ids in try ids.map(self.tab) } ?? []
+      guard [call.string("url") != nil, found != nil, !tabs.isEmpty].filter({ $0 }).count <= 1 else {
+        throw RPCError("give a url, --tabs or --group, not more than one")
+      }
+      let window = windows.make()
+      if let found {
+        windows.move(found.window.tabs.filter { $0.group === found.group }, to: window, keepGroups: true)
+      } else if !tabs.isEmpty {
+        windows.move(tabs, to: window)
+      } else if let text = call.string("url") {
+        window.openTab(url: AddressInput.resolve(text), foreground: true, how: call.caller.how, actor: call.caller.actor)
+      } else {
+        window.newTab()
+      }
+      self.bringToFront(window)
+      call.reply(.success(self.describe(window)))
+    }
+    on("window.close", enabled: { _ in current() != nil }) { [unowned self] call in
+      let window = try self.window(call)
+      // Reply first: the last window quits Kan.
+      call.reply(.success(["closed": window.id]))
+      DispatchQueue.main.async { window.closeWindow() }
+    }
+    on("window.show") { [unowned self] call in
+      let id = call.int("window") ?? 0
+      guard let window = windows.window(id: id) else { throw RPCError("no window \(id)") }
+      self.bringToFront(window)
+      call.reply(.success(self.describe(window)))
+    }
+    on("window.shot") { [unowned self] call in
       let path = (call.required("path") as NSString).expandingTildeInPath
       // The window and what floats on it (the address bar's dropdown).
-      guard let nsWindow = window.window else { throw RPCError("no window") }
+      guard let nsWindow = try self.window(call).window else { throw RPCError("no window") }
       // CGWindowListCreateImageFromArray takes the window ids themselves as
       // the array's values, front to back.
       var ids = ((nsWindow.childWindows ?? []).filter(\.isVisible) + [nsWindow])
@@ -513,23 +596,26 @@ final class Commands {
       else { throw RPCError("window capture failed") }
       call.reply(Commands.write(data, to: path))
     }
-    on("window.address") { call in
-      window.focusAddress()
+    on("window.address") { [unowned self] call in
+      try self.window(call).focusAddress()
       call.reply(.success(true))
     }
 
-    on("window.tabs-vertical", checked: { _ in window.tabsVertical }) { call in
-      window.setTabsVertical(call.params["on"] as? Bool ?? !window.tabsVertical)
-      call.reply(.success(["tabsVertical": window.tabsVertical]))
+    on("window.tabs-vertical", checked: { _ in current()?.tabsVertical == true }) { call in
+      let on = call.params["on"] as? Bool ?? !(current()?.tabsVertical ?? false)
+      windows.setTabsVertical(on)
+      call.reply(.success(["tabsVertical": on]))
     }
-    on("panel.open") { call in
+    on("panel.open") { [unowned self] call in
+      let window = try self.window(call)
       call.reply(.success(["panel": try window.openPanel(call.string("plugin")).map { $0 as Any } ?? NSNull()]))
     }
-    on("panel.close") { call in
-      window.closePanel()
+    on("panel.close") { [unowned self] call in
+      try self.window(call).closePanel()
       call.reply(.success(["panel": NSNull()]))
     }
-    on("panel.toggle", checked: { _ in window.panelOpen }) { call in
+    on("panel.toggle", checked: { _ in current()?.panelOpen == true }) { [unowned self] call in
+      let window = try self.window(call)
       if window.panelOpen {
         window.closePanel()
       } else {
@@ -546,9 +632,11 @@ final class Commands {
         call.reply(.success(result))
       }
     }
-    on("window.tabs-collapse", enabled: { _ in window.tabsVertical }, checked: { _ in window.tabsCollapsed }) { call in
-      window.setTabsCollapsed(call.params["on"] as? Bool ?? !window.tabsCollapsed)
-      call.reply(.success(["tabsCollapsed": window.tabsCollapsed]))
+    on("window.tabs-collapse", enabled: { _ in current()?.tabsVertical == true },
+       checked: { _ in current()?.tabsCollapsed == true }) { call in
+      let on = call.params["on"] as? Bool ?? !(current()?.tabsCollapsed ?? false)
+      windows.setTabsCollapsed(on)
+      call.reply(.success(["tabsCollapsed": on]))
     }
 
     // cdp
@@ -579,43 +667,88 @@ final class Commands {
     }
   }
 
-  private func describe(_ tab: Tab) -> [String: Any] { window.describe(tab) }
+  /// `--window`, else the caller's window, else the one used last.
+  private func window(_ call: Call) throws -> BrowserWindowController {
+    if let id = call.int("window") {
+      guard let window = windows.window(id: id) else { throw RPCError("no window \(id)") }
+      return window
+    }
+    guard let window = call.window ?? windows.current else { throw RPCError("no window") }
+    return window
+  }
 
-  private func describe(_ group: TabGroup) -> [String: Any] {
+  /// `--window`'s window, or every window.
+  private func listed(_ call: Call) throws -> [BrowserWindowController] {
+    call.int("window") == nil ? windows.all : [try window(call)]
+  }
+
+  private func owner(_ tab: Tab) throws -> BrowserWindowController {
+    guard let window = windows.owner(of: tab) else { throw RPCError("tab \(tab.id) is closed") }
+    return window
+  }
+
+  /// Bring a window in front; it becomes the one commands act on.
+  private func bringToFront(_ window: BrowserWindowController) {
+    window.showWindow(nil)
+    windows.use(window)
+  }
+
+  /// Tabs in different windows join the first one's window.
+  private func gather(_ tabs: [Tab]) throws -> BrowserWindowController {
+    guard let first = tabs.first else { throw RPCError("no tabs") }
+    let window = try owner(first)
+    windows.move(tabs, to: window)
+    return window
+  }
+
+  private func describe(_ tab: Tab) -> [String: Any] { windows.owner(of: tab)?.describe(tab) ?? ["id": tab.id] }
+
+  private func describe(_ group: TabGroup, in window: BrowserWindowController) -> [String: Any] {
     ["id": group.id, "name": group.name, "color": group.color.rawValue, "collapsed": group.collapsed,
-     "tabs": window.tabs.filter { $0.group === group }.map(\.id)]
+     "tabs": window.tabs.filter { $0.group === group }.map(\.id), "window": window.id]
+  }
+
+  private func describe(_ window: BrowserWindowController) -> [String: Any] {
+    ["id": window.id, "current": window === windows.current,
+     "active": window.activeTab.map { $0.id as Any } ?? NSNull(),
+     "tabs": window.tabs.map(\.id), "groups": window.groups.map(\.id)]
   }
 
   private func history() throws -> History {
-    guard let history = window.history else { throw RPCError("history is unavailable") }
+    guard let history = windows.history else { throw RPCError("history is unavailable") }
     return history
   }
 
-  private func group(_ id: Int) throws -> TabGroup {
-    guard let group = window.group(id: id) else { throw RPCError("no group \(id)") }
-    return group
+  private func group(_ id: Int) throws -> (group: TabGroup, window: BrowserWindowController) {
+    guard let found = windows.group(id: id) else { throw RPCError("no group \(id)") }
+    return found
   }
 
-  private func group(_ call: Call) throws -> TabGroup { try group(call.int("group") ?? 0) }
+  private func group(_ call: Call) throws -> (group: TabGroup, window: BrowserWindowController) {
+    try group(call.int("group") ?? 0)
+  }
+
+  private func tab(_ id: Int) throws -> Tab {
+    guard let tab = windows.tab(id: id) else { throw RPCError("no tab \(id)") }
+    return tab
+  }
 
   /// The `tabs` parameter, or the tab the user sees.
   private func tabs(_ call: Call) throws -> [Tab] {
     guard let ids = call.params["tabs"] as? [Int], !ids.isEmpty else { return [try target(call)] }
-    return try ids.map { id in
-      guard let tab = window.tab(id: id) else { throw RPCError("no tab \(id)") }
-      return tab
-    }
+    return try ids.map(tab)
   }
 
-  /// The `tab` parameter, or the tab the user sees. Naming a tab counts as
-  /// using it, so a tab an agent works in is the last to be discarded.
+  /// The `tab` parameter (in any window), or the tab the caller's window
+  /// shows. Naming a tab counts as using it, so a tab an agent works in is
+  /// the last to be discarded.
   private func target(_ call: Call) throws -> Tab {
     if let id = call.int("tab") {
-      guard let tab = window.tab(id: id) else { throw RPCError("no tab \(id)") }
+      let tab = try tab(id)
       tab.lastActive = Date()
       return tab
     }
-    guard let tab = window.activeTab else { throw RPCError("no open tab") }
+    guard let tab = try window(call).activeTab else { throw RPCError("no open tab") }
     return tab
   }
 
