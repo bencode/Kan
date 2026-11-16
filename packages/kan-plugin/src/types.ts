@@ -14,6 +14,9 @@ export type Tab = {
   devtools: boolean;
   zoom: number;
   group?: number;
+  /** Who last moved it into, out of or between groups: "human", "agent" or "agent:<name>",
+   * "plugin:<id>" (kept by Kan); absent for a tab opened into a group and left there. */
+  groupedBy?: string;
 };
 
 export type Group = {

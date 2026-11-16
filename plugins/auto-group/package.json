@@ -1,0 +1,17 @@
+{
+  "name": "kan-auto-group",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Kan's Auto Group: a new page goes into the existing group it clearly belongs to",
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"test/*.test.ts\"",
+    "build": "tsc -p . && npm test && cp manifest.json dist/"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.3"
+  },
+  "dependencies": {
+    "@kan/plugin": "file:../../packages/kan-plugin"
+  }
+}

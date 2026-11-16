@@ -38,6 +38,9 @@ enum Plugins {
     let sidePanel: String?
     /// A function Kan runs on events (see Backgrounds).
     let background: Background?
+    /// Whether it is on unless config.json says otherwise (`"enabled": false`:
+    /// off until listed in `plugins.enabled`).
+    let enabledByDefault: Bool
   }
 
   /// `"background": {"script": "background.js", "events": […]}`: an ES
@@ -81,9 +84,7 @@ enum Plugins {
       throw Failure("no plugin \"\(id)\" in \(userDirectory.path)")
     }
     let loaded = try manifest(id, in: folder)  // a plugin without a valid manifest does not load
-    guard enabled(id, loaded, Config.current().settings) else {
-      throw Failure("plugin \"\(id)\" is disabled in config.json (plugins.disabled)")
-    }
+    guard enabled(id, loaded, Config.current().settings) else { throw Failure(offReason(id, loaded)) }
     // kan://<id>/__kan/… is Kan's, the same for every plugin: the page that
     // runs a background, and the client it uses (Resources/kan-client).
     let relative = String(path.drop { $0 == "/" })
@@ -108,17 +109,31 @@ enum Plugins {
     return url.dropFirst("kan://".count).split(whereSeparator: { "/?#".contains($0) }).first.map(String.init)
   }
 
-  /// Whether the person left the plugin on: not in config.json's
-  /// `plugins.disabled`. Read when used, from any thread.
+  /// Whether the plugin is on (see `enabled`). Read when used, from any thread.
   static func isEnabled(_ id: String) -> Bool {
     let manifest = folder(id).flatMap { try? self.manifest(id, in: $0.0) }
     return enabled(id, manifest, Config.current().settings)
   }
 
-  /// The one rule for whether a plugin is on (`manifest` nil: it has none
-  /// that loads).
+  /// The one rule for whether a plugin is on: off in `plugins.disabled`,
+  /// else on in `plugins.enabled`, else as its manifest says (on unless
+  /// `"enabled": false`; `manifest` nil: it has none that loads).
   private static func enabled(_ id: String, _ manifest: Manifest?, _ settings: Config.Settings) -> Bool {
-    !settings.disabledPlugins.contains(id)
+    if settings.disabledPlugins.contains(id) { return false }
+    if settings.enabledPlugins.contains(id) { return true }
+    return manifest?.enabledByDefault ?? true
+  }
+
+  /// Why a plugin that is off is off, for the person reading the error.
+  static func offReason(_ id: String, _ manifest: Manifest?) -> String {
+    manifest?.enabledByDefault == false && !Config.current().settings.disabledPlugins.contains(id)
+      ? "plugin \"\(id)\" is off by default; list it in config.json's plugins.enabled to turn it on"
+      : "plugin \"\(id)\" is disabled in config.json (plugins.disabled)"
+  }
+
+  /// `offReason` for a plugin by id.
+  static func offReason(_ id: String) -> String {
+    offReason(id, folder(id).flatMap { try? manifest(id, in: $0.0) })
   }
 
   /// Every plugin, for `app.plugins`: id, name, version, description, icon,
@@ -132,6 +147,7 @@ enum Plugins {
         info["name"] = manifest.name
         info["version"] = manifest.version
         if let description = manifest.description { info["description"] = description }
+        if !manifest.enabledByDefault { info["default"] = false }
         if let icon = manifest.icon { info["icon"] = "kan://\(plugin.id)/\(icon)" }
         if let panel = manifest.sidePanel { info["sidePanel"] = "kan://\(plugin.id)/\(panel)" }
         if let background = manifest.background {
@@ -237,8 +253,12 @@ enum Plugins {
       }
       background = Background(script: script, events: events)
     }
+    let enabled = fields["enabled"] ?? kCFBooleanTrue as Any
+    guard CFGetTypeID(enabled as CFTypeRef) == CFBooleanGetTypeID(), let enabled = enabled as? Bool else {
+      throw Failure("\(file): \"enabled\" must be true or false")
+    }
     return Manifest(name: name, version: version, description: try text("description"), icon: try text("icon"),
-                    sidePanel: sidePanel, background: background)
+                    sidePanel: sidePanel, background: background, enabledByDefault: enabled)
   }
 
   private static func isDirectory(_ url: URL) -> Bool {

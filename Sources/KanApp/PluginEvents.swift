@@ -45,10 +45,11 @@ final class PluginEvents {
     toBackgrounds("tab.created", data)
   }
 
-  /// After tabs or groups changed: tab.grouped for each tab whose group is
-  /// not the one backgrounds last heard, with who changed it.
+  /// After tabs or groups changed: for each tab whose group is not the one
+  /// backgrounds last heard, who changed it (`groupedBy`) and tab.grouped.
   func groupsChanged() {
     for tab in window.tabs where tab.group?.id != tab.reportedGroup {
+      tab.groupedBy = Caller.current.actor
       var data: [String: Any] = ["tab": window.describe(tab), "by": Caller.current.actor]
       if let from = tab.reportedGroup { data["from"] = from }
       if let to = tab.group?.id { data["to"] = to }
@@ -92,6 +93,7 @@ extension BrowserWindowController {
     info["devtools"] = tab.devtools != nil
     info["zoom"] = tab.browser.zoomPercent
     if let group = tab.group { info["group"] = group.id }
+    if let by = tab.groupedBy { info["groupedBy"] = by }
     if let opener = tab.opener { info["opener"] = opener.id }
     if let reason = tab.browser.crashReason { info["crashReason"] = reason }
     return info

@@ -18,6 +18,8 @@ enum SessionStore {
     var title = ""
     /// Index into `groups`.
     var group: Int?
+    /// Who last changed its group (Tab.groupedBy), kept even out of a group.
+    var groupedBy: String?
   }
 
   struct Group {
@@ -30,11 +32,12 @@ enum SessionStore {
     guard let data = try? Data(contentsOf: file),
           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
           let tabs = object["tabs"] as? [Any], !tabs.isEmpty else { return nil }
-    // Entries are {"url", "title", "group"?}; older sessions stored bare URL strings.
+    // Entries are {"url", "title", "group"?, "groupedBy"?}; older sessions stored bare URL strings.
     let entries: [Entry] = tabs.compactMap { entry in
       if let url = entry as? String { return Entry(url: url) }
       guard let dict = entry as? [String: Any], let url = dict["url"] as? String else { return nil }
-      return Entry(url: url, title: dict["title"] as? String ?? "", group: dict["group"] as? Int)
+      return Entry(url: url, title: dict["title"] as? String ?? "", group: dict["group"] as? Int,
+                   groupedBy: dict["groupedBy"] as? String)
     }
     guard !entries.isEmpty else { return nil }
     let groups = (object["groups"] as? [[String: Any]] ?? []).map { g in
@@ -61,6 +64,7 @@ enum SessionStore {
     let tabs = session.tabs.map { tab -> [String: Any] in
       var entry: [String: Any] = ["url": tab.url, "title": tab.title]
       if let group = tab.group { entry["group"] = group }
+      if let by = tab.groupedBy { entry["groupedBy"] = by }
       return entry
     }
     let groups = session.groups.map { ["name": $0.name, "color": $0.color, "collapsed": $0.collapsed] as [String: Any] }

@@ -115,7 +115,7 @@ final class Commands {
     }
     // A plugin turned off while its page was open stops acting until it is on again.
     guard Plugins.isEnabled(plugin) else {
-      return reply(false, "plugin \"\(plugin)\" is disabled in config.json (plugins.disabled)")
+      return reply(false, Plugins.offReason(plugin))
     }
     let params = object["params"] as? [String: Any] ?? [:]
     let caller: Caller = object["gesture"] as? Bool == true ? .person(via: plugin) : .plugin(plugin)

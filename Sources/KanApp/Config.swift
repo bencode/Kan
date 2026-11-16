@@ -16,13 +16,17 @@ final class Config {
   /// The settings in effect. Missing keys have their defaults.
   struct Settings {
     var library = Config.defaultLibrary
-    /// Plugins that do not load (`plugins.disabled`).
+    /// Plugins that do not load (`plugins.disabled`), even if listed in
+    /// `plugins.enabled`.
     var disabledPlugins: [String] = []
+    /// Plugins on although their manifests say `"enabled": false`
+    /// (`plugins.enabled`).
+    var enabledPlugins: [String] = []
     /// The side panel's default plugin; nil: none, the person chooses.
     var sidePanel: String? = Config.defaultSidePanel
 
     var json: [String: Any] {
-      ["library": library, "plugins": ["disabled": disabledPlugins],
+      ["library": library, "plugins": ["enabled": enabledPlugins, "disabled": disabledPlugins],
        "side_panel": sidePanel.map { $0 as Any } ?? NSNull()]
     }
   }
@@ -44,12 +48,14 @@ final class Config {
     Key(name: "plugins") { value, settings in
       guard let value else { return nil }
       guard let plugins = value as? [String: Any] else { return "expected an object for \"plugins\", like {\"disabled\": []}" }
-      if let unknown = plugins.keys.sorted().first(where: { $0 != "disabled" }) {
-        return "unknown setting \"plugins.\(unknown)\" (known: plugins.disabled)"
+      if let unknown = plugins.keys.sorted().first(where: { !["enabled", "disabled"].contains($0) }) {
+        return "unknown setting \"plugins.\(unknown)\" (known: plugins.enabled, plugins.disabled)"
       }
-      guard let disabled = plugins["disabled"] else { return nil }
-      guard let ids = disabled as? [String] else { return "plugins.disabled must be a list of plugin ids" }
-      settings.disabledPlugins = ids
+      for (key, list) in [("enabled", \Settings.enabledPlugins), ("disabled", \Settings.disabledPlugins)] {
+        guard let value = plugins[key] else { continue }
+        guard let ids = value as? [String] else { return "plugins.\(key) must be a list of plugin ids" }
+        settings[keyPath: list] = ids
+      }
       return nil
     },
     Key(name: "side_panel") { value, settings in

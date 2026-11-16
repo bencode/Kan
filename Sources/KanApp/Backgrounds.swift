@@ -75,7 +75,7 @@ final class Backgrounds: NSObject, KanBrowserDelegate {
   /// Run a plugin's background once on `event` (plugin.run), with real effects.
   func run(_ plugin: String, event: [String: Any], done: @escaping (_ ms: Int, _ error: String?) -> Void) throws {
     guard let background = Plugins.backgrounds().first(where: { $0.id == plugin })?.background else {
-      if !Plugins.isEnabled(plugin) { throw RPCError("plugin \"\(plugin)\" is disabled in config.json (plugins.disabled)") }
+      if !Plugins.isEnabled(plugin) { throw RPCError(Plugins.offReason(plugin)) }
       throw RPCError("plugin \"\(plugin)\" has no background; see kan app plugins")
     }
     guard let type = event["type"] as? String, Plugins.backgroundEvents.contains(type) else {
@@ -113,9 +113,9 @@ final class Backgrounds: NSObject, KanBrowserDelegate {
     // Disabled, removed or its manifest broken meanwhile: what waits is
     // dropped (its page would not load, and each run would time out).
     guard Plugins.backgrounds().contains(where: { $0.id == runner.plugin }) else {
-      let why = Plugins.isEnabled(runner.plugin) ? "has no background now; see kan app plugins"
-                                                 : "is disabled in config.json"
-      for job in runner.queue { job.done?(0, "plugin \"\(runner.plugin)\" \(why)") }
+      let why = Plugins.isEnabled(runner.plugin) ? "plugin \"\(runner.plugin)\" has no background now; see kan app plugins"
+                                                 : Plugins.offReason(runner.plugin)
+      for job in runner.queue { job.done?(0, why) }
       runner.queue.removeAll()
       closeBrowser(runner)
       return

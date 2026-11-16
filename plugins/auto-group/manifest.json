@@ -1,0 +1,10 @@
+{
+  "name": "Auto Group",
+  "version": "0.1.0",
+  "description": "Puts a page into the existing group it clearly belongs to; leaves tabs you moved alone",
+  "enabled": false,
+  "background": {
+    "script": "background.js",
+    "events": ["tab.updated"]
+  }
+}

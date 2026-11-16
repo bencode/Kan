@@ -20,7 +20,7 @@ extension BrowserWindowController {
     let named = { (id: String?) in id.flatMap { id in panels.first { $0.id == id } } }
     if let plugin {
       guard let panel = named(plugin) else {
-        if !Plugins.isEnabled(plugin) { throw RPCError("plugin \"\(plugin)\" is disabled in config.json (plugins.disabled)") }
+        if !Plugins.isEnabled(plugin) { throw RPCError(Plugins.offReason(plugin)) }
         throw RPCError("no side panel in plugin \"\(plugin)\"; see kan app plugins")
       }
       return show(panel)

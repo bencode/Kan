@@ -41,6 +41,10 @@ final class Tab {
   var reportedAddress: (url: String, title: String)?
   /// The group backgrounds last heard this tab was in (tab.grouped).
   var reportedGroup: Int?
+  /// Who last moved this tab into, out of or between groups ("human",
+  /// "agent" or "agent:<name>", "plugin:<id>"); nil if nobody has since it
+  /// opened (also when it opened into a group).
+  var groupedBy: String?
   /// The tab group it belongs to (BrowserWindowController keeps a group's
   /// tabs next to each other).
   var group: TabGroup?
@@ -522,8 +526,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     let models = tabs.map(\.model), groupModels = groups.map(\.model)
     strip.setTabs(models, groups: groupModels, activeId: activeTab?.id)
     sidebar.setTabs(models, groups: groupModels, activeId: activeTab?.id)
+    pluginEvents.groupsChanged()  // first: it sets groupedBy, which the session keeps
     saveSession()
-    pluginEvents.groupsChanged()
   }
 
   private func updateToolbar() {
@@ -551,7 +555,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     return SessionStore.Session(
       tabs: kept.map { tab in
         SessionStore.Entry(url: tab.browser.url, title: tab.browser.title,
-                           group: tab.group.flatMap { g in groups.firstIndex { $0 === g } })
+                           group: tab.group.flatMap { g in groups.firstIndex { $0 === g } },
+                           groupedBy: tab.groupedBy)
       },
       active: active,
       groups: groups.map { SessionStore.Group(name: $0.name, color: $0.color.rawValue, collapsed: $0.collapsed) })
@@ -573,6 +578,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     for (i, entry) in session.tabs.enumerated() {
       let group = entry.group.flatMap { groups.indices.contains($0) ? groups[$0] : nil }
       openTab(url: entry.url, foreground: false, title: entry.title, deferred: i != active, how: .restore, group: group)
+        .groupedBy = entry.groupedBy
     }
     select(index: tabs.count - session.tabs.count + active)
   }
@@ -595,6 +601,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     change()
     normalizeGroups()
     activeIndex = active.flatMap { a in tabs.firstIndex { $0 === a } } ?? activeIndex
+    activeTab?.group?.collapsed = false  // the visible tab is never folded away, as in select
     syncStrip()
   }
 
