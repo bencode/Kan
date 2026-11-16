@@ -23,10 +23,12 @@ final class VerticalTabsView: FillView {
   /// Drags, as TabStripView's: a tab to an index and group, a group to a unit.
   var onMoveTab: (Int, Int, Int?) -> Void = { _, _, _ in }
   var onMoveGroup: (Int, Int) -> Void = { _, _ in }
+  var onTearOff: (TearOff.Item, NSPoint) -> Void = { _, _ in }
 
   var collapsed = false {
     didSet {
       guard collapsed != oldValue else { return }
+      if collapsed { tearOff.cancel() }  // drags end with no tear-off while collapsed
       rows.values.forEach { $0.collapsed = collapsed }
       groupRows.values.forEach { $0.collapsed = collapsed }
       newTab.collapsed = collapsed
@@ -42,6 +44,7 @@ final class VerticalTabsView: FillView {
   var headerInset: CGFloat = 84 { didSet { needsLayout = true } }
 
   private let header = HeaderView()
+  private let tearOff = TearOff()
   private let line = FillView()
   private let scroll = NSScrollView()
   private let list = FlippedView()
@@ -108,6 +111,10 @@ final class VerticalTabsView: FillView {
     for (id, row) in rows where !ids.contains(id) { row.removeFromSuperview(); rows[id] = nil }
     let groupIds = Set(groups.map(\.id))
     for (id, row) in groupRows where !groupIds.contains(id) { row.removeFromSuperview(); groupRows[id] = nil }
+    // A dragged tab or group that went away (closed, say) ends no drag.
+    if dragging.map({ rows[$0.id] == nil }) ?? false || draggingGroup.map({ groupRows[$0.id] == nil }) ?? false {
+      tearOff.cancel()
+    }
     let groupsById = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0) })
 
     ordered = []
@@ -233,6 +240,7 @@ final class VerticalTabsView: FillView {
       row.layer?.zPosition = 1
     case .moved:
       guard let drag = dragging else { return }
+      if tearOff.track(over: self, title: row.model.title, color: nil) { return }
       autoScroll(y)
       row.frame.origin.y = min(max(y - drag.grabOffset, 0), list.frame.height - row.frame.height)
       let others = order.filter { $0 != id }
@@ -253,6 +261,7 @@ final class VerticalTabsView: FillView {
       dropped = nil
       row.layer?.zPosition = 0
       needsLayout = true
+      if let point = tearOff.end() { onTearOff(.tab(id), point) }
     }
   }
 
@@ -266,6 +275,7 @@ final class VerticalTabsView: FillView {
       ([header] + members).forEach { $0.layer?.zPosition = 1 }
     case .moved:
       guard let grab = draggingGroup?.grabOffset else { return }
+      if tearOff.track(over: self, title: header.model.name, color: header.model.color) { return }
       autoScroll(y)
       let dy = min(max(y - grab, 0), list.frame.height - header.frame.height) - header.frame.minY
       ([header] + members).forEach { $0.frame.origin.y += dy }
@@ -292,7 +302,18 @@ final class VerticalTabsView: FillView {
       dropped = nil
       ([header] + members).forEach { $0.layer?.zPosition = 0 }
       needsLayout = true
+      if let point = tearOff.end() { onTearOff(.group(id), point) }
     }
+  }
+
+  /// Where a tab dropped at this screen point goes: its index among the
+  /// list's tabs, or nil when the point is not over the sidebar.
+  func dropIndex(atScreen point: NSPoint) -> Int? {
+    guard let window, !isHidden else { return nil }
+    let inWindow = window.convertPoint(fromScreen: point)
+    guard bounds.contains(convert(inWindow, from: nil)) else { return nil }
+    let y = list.convert(inWindow, from: nil).y
+    return order.filter { (rowFrame($0)?.midY ?? 0) < y }.count
   }
 }
 

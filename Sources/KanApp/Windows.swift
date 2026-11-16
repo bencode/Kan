@@ -68,6 +68,20 @@ final class Windows {
     target.attach(moving, keepGroups: keepGroups)
   }
 
+  /// Where a tab or group dragged out of `source` lands at this screen
+  /// point: another window's tabs under it, front to back as the person
+  /// sees them on this Space, with the index among its tabs; nil when the
+  /// topmost Kan window there is `source` or its page, or there is none.
+  func dropTarget(at point: NSPoint, except source: BrowserWindowController)
+    -> (window: BrowserWindowController, index: Int)? {
+    let front = NSApp.orderedWindows.lazy
+      .filter { $0.isVisible && $0.isOnActiveSpace && !$0.isMiniaturized && $0.frame.contains(point) }
+      .compactMap { window in self.all.first { $0.window === window } }
+      .first
+    guard let front, front !== source, let index = front.dropIndex(atScreen: point) else { return nil }
+    return (front, index)
+  }
+
   // MARK: Settings every window shares
 
   func setTabsVertical(_ on: Bool) { all.forEach { $0.setTabsVertical(on) } }

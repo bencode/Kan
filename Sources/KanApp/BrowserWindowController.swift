@@ -237,6 +237,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     sidebar.onSearch = { [weak self] in self?.run("tab.search", [:]) }
     sidebar.onMoveTab = strip.onMoveTab
     sidebar.onMoveGroup = strip.onMoveGroup
+    strip.onTearOff = { [weak self] item, point in self?.tearOff(item, at: point) }
+    sidebar.onTearOff = strip.onTearOff
 
     toolbar.fill = Theme.page
     let line = FillView()
@@ -576,6 +578,60 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     }
   }
 
+  // MARK: Tearing off (dragging tabs out of the window)
+
+  /// A tab or group dragged out of the tab area and released at `point` (on
+  /// screen): onto another window's tabs, it moves there; elsewhere, into a
+  /// new window there, or if it was all this window had, the window moves.
+  private func tearOff(_ item: TearOff.Item, at point: NSPoint) {
+    let moving: [Tab], newWindow: [String: Any]
+    let moveThere: (BrowserWindowController, Int) -> Void
+    switch item {
+    case .tab(let id):
+      (moving, newWindow) = (tabs.filter { $0.id == id }, ["tabs": [id]])
+      moveThere = { [unowned self] target, index in
+        run("tab.move", ["tab": id, "index": index, "window": target.id])
+      }
+    case .group(let id):
+      (moving, newWindow) = (tabs.filter { $0.group?.id == id }, ["group": id])
+      moveThere = { [unowned self] target, index in
+        // group.move counts groups and ungrouped tabs, not tabs.
+        run("group.move", ["group": id, "index": target.unitIndex(beforeTab: index), "window": target.id])
+      }
+    }
+    guard !moving.isEmpty else { return }
+    if let (target, index) = windows.dropTarget(at: point, except: self) {
+      moveThere(target, index)
+      run("window.show", ["window": target.id])
+    } else if moving.count == tabs.count {
+      place(at: point)  // nothing would stay behind: the window itself moves
+    } else {
+      run("window.new", newWindow)
+      windows.current?.place(at: point)
+    }
+  }
+
+  /// Put the window with the pointer (`point`, on screen) over its tabs.
+  private func place(at point: NSPoint) {
+    window?.setFrameTopLeftPoint(NSPoint(x: point.x - 100, y: point.y + 18))
+  }
+
+  /// Where a tab dropped at this screen point would go among this window's
+  /// tabs, if over them.
+  func dropIndex(atScreen point: NSPoint) -> Int? {
+    tabsVertical ? sidebar.dropIndex(atScreen: point) : strip.dropIndex(atScreen: point)
+  }
+
+  /// The unit index (ungrouped tabs and groups, as group.move counts them)
+  /// of the place before tab `index`.
+  private func unitIndex(beforeTab index: Int) -> Int {
+    let before = tabs.prefix(index)
+    return before.indices.filter { i in
+      guard let group = before[i].group else { return true }
+      return i == before.startIndex || before[i - 1].group !== group
+    }.count
+  }
+
   /// Take tabs out of this window, to show them in another (Windows.move):
   /// their browsers stay as they are. A window left empty closes.
   func detach(_ leaving: [Tab]) {
@@ -597,9 +653,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     }
   }
 
-  /// Show tabs from another window here, after this window's tabs, and show
-  /// the last of them. They leave their groups unless `keepGroups`; links
-  /// they open start a new run.
+  /// Show tabs from another window here, after this window's tabs. They
+  /// leave their groups unless `keepGroups`; links they open start a new
+  /// run. The last of them is shown, except a group joining tabs already
+  /// here, which stays as it was (collapsed, say), as in Chrome.
   func attach(_ arriving: [Tab], keepGroups: Bool) {
     for tab in arriving {
       tab.browser.setHidden(true)
@@ -613,8 +670,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
       tab.opener = nil
       tab.inOpenerRun = false
     }
+    let joining = keepGroups && !tabs.isEmpty
     rearrange { place(arriving) { rest in rest.count } }
-    if let last = arriving.last, let shown = tabs.firstIndex(where: { $0 === last }) { select(index: shown) }
+    if !joining, let last = arriving.last, let shown = tabs.firstIndex(where: { $0 === last }) { select(index: shown) }
     // Their DevTools show this window's dock side.
     if arriving.contains(where: { $0.devtools != nil }) { syncFrontendDockSide() }
   }

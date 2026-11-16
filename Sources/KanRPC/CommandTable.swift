@@ -177,8 +177,10 @@ public enum CommandTable {
                 interactive: false),
     CommandSpec("group.remove", "Remove from Group", "take tabs out of their group",
                 [.positional("tabs", "tab ids (default: the visible tab)", kind: .ints, required: false)]),
-    CommandSpec("group.move", "Move Group", "move a whole group; index counts ungrouped tabs and groups, without this one",
-                [.positional("group", "group id", kind: .int), .positional("index", "new position", kind: .int)],
+    CommandSpec("group.move", "Move Group", "move a whole group; index counts ungrouped tabs and groups, without this "
+                  + "one. With --window, into that window as it is (no reload), keeping its name, color and collapse",
+                [.positional("group", "group id", kind: .int), .positional("index", "new position", kind: .int),
+                 .option("window", "move it into this window", kind: .int)],
                 interactive: false),
     CommandSpec("group.rename", "Rename Group", "name a group",
                 [.positional("group", "group id", kind: .int), .positional("name", "new name (empty: none)", required: false)],

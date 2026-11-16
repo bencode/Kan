@@ -23,7 +23,7 @@ cdp       call
 
 - `kan help <group> [verb]` shows usage; `kan app commands` gives every command with typed parameters.
 - `--tab N` targets a tab (default: the one the user sees). Set `KAN_AGENT=<your name>`: pages you open are recorded as yours.
-- Kan may have several windows (`kan window list`); tabs and groups report their `window`. Commands without `--window` act on the window the user used last. `kan tab move N --window W` moves a tab there without reloading it.
+- Kan may have several windows (`kan window list`); tabs and groups report their `window`. Commands without `--window` act on the window the user used last. `kan tab move N --window W` (or `kan group move G I --window W` for a group) moves it there without reloading.
 - Open local files by path (`kan open report.html`). After editing a file the user has open, `kan page reload --tab N`. Keep files worth keeping in the `library` folder from `kan app info`.
 - Open tabs with `--background`; the visible tab belongs to the user.
 - Plugins are pages that drive Kan: a folder with `index.html` and `manifest.json` in the `directory` from `kan app plugins`, opened at `kan://<folder>/`, where `await kan.call("<group>.<verb>", {params})` runs any command and `kan.on("tab.activated" | "tab.updated", handler)` follows the user's tabs. Add `"side_panel": {"default_path": "panel.html"}` to show it beside the page (`kan panel open <id>`).

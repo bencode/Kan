@@ -680,9 +680,16 @@
         "required": true,
         "summary": "new position",
         "type": "int"
+      },
+      {
+        "name": "window",
+        "positional": false,
+        "required": false,
+        "summary": "move it into this window",
+        "type": "int"
       }
     ],
-    "summary": "move a whole group; index counts ungrouped tabs and groups, without this one",
+    "summary": "move a whole group; index counts ungrouped tabs and groups, without this one. With --window, into that window as it is (no reload), keeping its name, color and collapse",
     "title": "Move Group"
   },
   {

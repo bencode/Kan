@@ -429,7 +429,12 @@ final class Commands {
       call.reply(.success(tabs.map(self.describe)))
     }
     on("group.move") { [unowned self] call in
-      let (group, window) = try self.group(call)
+      let (group, owner) = try self.group(call)
+      let window = try call.int("window").map { id in
+        guard let window = windows.window(id: id) else { throw RPCError("no window \(id)") }
+        return window
+      } ?? owner
+      windows.move(owner.tabs.filter { $0.group === group }, to: window, keepGroups: true)
       window.moveGroup(group, to: call.int("index") ?? 0)
       call.reply(.success(self.describe(group, in: window)))
     }

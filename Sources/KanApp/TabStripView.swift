@@ -39,6 +39,8 @@ final class TabStripView: FillView {
   var onMoveTab: (Int, Int, Int?) -> Void = { _, _, _ in }
   /// A group dragged by its chip to a new unit index.
   var onMoveGroup: (Int, Int) -> Void = { _, _ in }
+  /// A tab or group dragged out of the strip, released at this screen point.
+  var onTearOff: (TearOff.Item, NSPoint) -> Void = { _, _ in }
   var onNewTab: () -> Void = {}
   /// The context menu for a tab (right-click).
   var tabMenu: (Int) -> NSMenu? = { _ in nil }
@@ -55,6 +57,7 @@ final class TabStripView: FillView {
   /// The last slot and group sent while dragging, to send only changes.
   private var dropped: (index: Int, group: Int?)?
   private var draggingGroup: (id: Int, grabOffset: CGFloat)?
+  private let tearOff = TearOff()
   private lazy var newTabButton = IconButton(symbol: "plus", label: "New Tab", pointSize: 13,
                                              target: self, action: #selector(newTabClicked))
 
@@ -93,6 +96,10 @@ final class TabStripView: FillView {
     for (id, chip) in chips where !groupIds.contains(id) {
       chip.removeFromSuperview()
       chips[id] = nil
+    }
+    // A dragged tab or group that went away (closed, say) ends no drag.
+    if dragging.map({ views[$0.id] == nil }) ?? false || draggingGroup.map({ chips[$0.id] == nil }) ?? false {
+      tearOff.cancel()
     }
     groupModels = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0) })
     for group in groups { (chips[group.id] ?? makeChip(id: group.id)).model = group }
@@ -229,6 +236,7 @@ final class TabStripView: FillView {
       view.layer?.zPosition = 1
     case .moved:
       guard let drag = dragging else { return }
+      if tearOff.track(over: self, title: view.model.title, color: nil) { return }
       let maxX = newTabButton.frame.minX - 4 - view.frame.width
       view.frame.origin.x = min(max(x - drag.grabOffset, leadingInset), maxX)
       // The new index: before the first shown tab whose middle is right of
@@ -251,6 +259,7 @@ final class TabStripView: FillView {
       dropped = nil
       view.layer?.zPosition = 0
       needsLayout = true
+      if let point = tearOff.end() { onTearOff(.tab(id), point) }
     }
   }
 
@@ -273,6 +282,7 @@ final class TabStripView: FillView {
       ([chip] + members).forEach { $0.layer?.zPosition = 1 }
     case .moved:
       guard let grab = draggingGroup?.grabOffset else { return }
+      if tearOff.track(over: self, title: chip.model.name, color: chip.model.color) { return }
       let dx = min(max(x - grab, leadingInset), newTabButton.frame.minX) - chip.frame.minX
       ([chip] + members).forEach { $0.frame.origin.x += dx }
       let mid = ((members.last?.frame.maxX ?? chip.frame.maxX) + chip.frame.minX) / 2
@@ -298,7 +308,17 @@ final class TabStripView: FillView {
       dropped = nil
       ([chip] + members).forEach { $0.layer?.zPosition = 0 }
       needsLayout = true
+      if let point = tearOff.end() { onTearOff(.group(id), point) }
     }
+  }
+
+  /// Where a tab dropped at this screen point goes: its index among the
+  /// strip's tabs, or nil when the point is not over the strip.
+  func dropIndex(atScreen point: NSPoint) -> Int? {
+    guard let window, !isHidden else { return nil }
+    let local = convert(window.convertPoint(fromScreen: point), from: nil)
+    guard bounds.contains(local) else { return nil }
+    return order.filter { (tabFrame($0)?.midX ?? 0) < local.x }.count
   }
 }
 
@@ -472,5 +492,70 @@ final class TabItemView: FillView {
   // Middle click closes, as in every other browser.
   override func otherMouseUp(with event: NSEvent) {
     if event.buttonNumber == 2 { onClose() }
+  }
+}
+
+/// A tab or group drag that can leave the tab area, as in Chrome: once the
+/// pointer is well outside it, reordering stops and a small window with the
+/// tab's title (or the group's name) follows the pointer; released there,
+/// the tab or group is torn off (into a new window, or onto another
+/// window's tabs). The strip and the sidebar each keep one.
+final class TearOff {
+  enum Item { case tab(Int), group(Int) }
+
+  /// How far outside the tab area the pointer goes before it counts as out.
+  private static let margin: CGFloat = 30
+  private var ghost: NSPanel?
+
+  /// Whether the pointer, now, is out of `area`; the ghost shows while it is.
+  func track(over area: NSView, title: String, color: NSColor?) -> Bool {
+    let point = NSEvent.mouseLocation
+    guard let window = area.window,
+          !window.convertToScreen(area.convert(area.bounds, to: nil))
+            .insetBy(dx: -Self.margin, dy: -Self.margin).contains(point)
+    else {
+      ghost?.orderOut(nil)
+      return false
+    }
+    let panel = ghost ?? Self.makeGhost(title: title, color: color)
+    ghost = panel
+    panel.setFrameTopLeftPoint(NSPoint(x: point.x - 20, y: point.y + 12))
+    panel.orderFront(nil)
+    return true
+  }
+
+  /// The drag ended: where it was released, if out of the tab area.
+  func end() -> NSPoint? {
+    defer { cancel() }
+    return ghost?.isVisible == true ? NSEvent.mouseLocation : nil
+  }
+
+  /// The drag can no longer end (what was dragged went away): no ghost.
+  func cancel() {
+    ghost?.orderOut(nil)
+    ghost = nil
+  }
+
+  deinit { ghost?.orderOut(nil) }
+
+  private static func makeGhost(title: String, color: NSColor?) -> NSPanel {
+    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 220, height: 30),
+                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = true
+    panel.ignoresMouseEvents = true
+    panel.level = .floating
+    let box = FillView(frame: panel.contentLayoutRect)
+    box.fill = color ?? Theme.chrome
+    box.cornerRadius = 8
+    let label = NSTextField(labelWithString: title.isEmpty ? "Untitled" : title)
+    label.font = .systemFont(ofSize: 12)
+    label.textColor = color == nil ? .labelColor : .white
+    label.lineBreakMode = .byTruncatingTail
+    label.frame = NSRect(x: 10, y: 7, width: 200, height: 16)
+    box.addSubview(label)
+    panel.contentView = box
+    return panel
   }
 }
