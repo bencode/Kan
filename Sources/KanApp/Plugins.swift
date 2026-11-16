@@ -53,9 +53,8 @@ enum Plugins {
   /// Plugins with a background, enabled and loading, with their manifests'
   /// backgrounds.
   static func backgrounds() -> [(id: String, background: Background)] {
-    let disabled = Config.current().settings.disabledPlugins
-    return all().compactMap { plugin in
-      guard !disabled.contains(plugin.id), case .success(let manifest) = plugin.manifest,
+    all().compactMap { plugin in
+      guard plugin.enabled, case .success(let manifest) = plugin.manifest,
             let background = manifest.background else { return nil }
       return (plugin.id, background)
     }
@@ -81,8 +80,10 @@ enum Plugins {
     guard isValidId(id), let (folder, _) = folder(id) else {
       throw Failure("no plugin \"\(id)\" in \(userDirectory.path)")
     }
-    _ = try manifest(id, in: folder)  // a plugin without a valid manifest does not load
-    guard isEnabled(id) else { throw Failure("plugin \"\(id)\" is disabled in config.json (plugins.disabled)") }
+    let loaded = try manifest(id, in: folder)  // a plugin without a valid manifest does not load
+    guard enabled(id, loaded, Config.current().settings) else {
+      throw Failure("plugin \"\(id)\" is disabled in config.json (plugins.disabled)")
+    }
     // kan://<id>/__kan/… is Kan's, the same for every plugin: the page that
     // runs a background, and the client it uses (Resources/kan-client).
     let relative = String(path.drop { $0 == "/" })
@@ -110,16 +111,22 @@ enum Plugins {
   /// Whether the person left the plugin on: not in config.json's
   /// `plugins.disabled`. Read when used, from any thread.
   static func isEnabled(_ id: String) -> Bool {
-    !Config.current().settings.disabledPlugins.contains(id)
+    let manifest = folder(id).flatMap { try? self.manifest(id, in: $0.0) }
+    return enabled(id, manifest, Config.current().settings)
+  }
+
+  /// The one rule for whether a plugin is on (`manifest` nil: it has none
+  /// that loads).
+  private static func enabled(_ id: String, _ manifest: Manifest?, _ settings: Config.Settings) -> Bool {
+    !settings.disabledPlugins.contains(id)
   }
 
   /// Every plugin, for `app.plugins`: id, name, version, description, icon,
   /// path, builtin, enabled; a plugin that cannot load says why in `error`.
   static func list() -> [[String: Any]] {
-    let disabled = Config.current().settings.disabledPlugins
-    return all().map { plugin in
+    all().map { plugin in
       var info: [String: Any] = ["id": plugin.id, "path": plugin.folder.path, "builtin": plugin.builtin,
-                                 "enabled": !disabled.contains(plugin.id)]
+                                 "enabled": plugin.enabled]
       switch plugin.manifest {
       case .success(let manifest):
         info["name"] = manifest.name
@@ -143,17 +150,19 @@ enum Plugins {
   /// Plugins with a side panel, by id; those that are disabled or do not
   /// load are left out.
   static func panels() -> [Panel] {
-    let disabled = Config.current().settings.disabledPlugins
-    return all().compactMap { plugin in
-      guard !disabled.contains(plugin.id), case .success(let manifest) = plugin.manifest,
+    all().compactMap { plugin in
+      guard plugin.enabled, case .success(let manifest) = plugin.manifest,
             let path = manifest.sidePanel else { return nil }
       return Panel(id: plugin.id, name: manifest.name, url: "kan://\(plugin.id)/\(path)",
                    icon: manifest.icon.flatMap { try? resolve(plugin.id, $0) })
     }
   }
 
-  /// Every plugin folder, user first, with its manifest or why it does not load.
-  private static func all() -> [(id: String, folder: URL, builtin: Bool, manifest: Result<Manifest, Error>)] {
+  /// Every plugin folder, user first, with its manifest or why it does not
+  /// load, and whether it is on.
+  private static func all()
+    -> [(id: String, folder: URL, builtin: Bool, manifest: Result<Manifest, Error>, enabled: Bool)] {
+    let settings = Config.current().settings
     let directories = [userDirectory] + (builtinDirectory.map { [$0] } ?? [])
     let ids = Set(directories.flatMap { directory in
       ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
@@ -167,7 +176,7 @@ enum Plugins {
         }
         return try self.manifest(id, in: folder)
       }
-      return (id, folder, builtin, manifest)
+      return (id, folder, builtin, manifest, enabled(id, try? manifest.get(), settings))
     }
   }
 

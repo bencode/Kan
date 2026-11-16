@@ -549,8 +549,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     let active = activeTab.flatMap { a in kept.firstIndex { $0 === a } } ?? 0
     let groups = self.groups
     return SessionStore.Session(
-      urls: kept.map(\.browser.url), titles: kept.map(\.browser.title), active: active,
-      tabGroups: kept.map { tab in tab.group.flatMap { g in groups.firstIndex { $0 === g } } },
+      tabs: kept.map { tab in
+        SessionStore.Entry(url: tab.browser.url, title: tab.browser.title,
+                           group: tab.group.flatMap { g in groups.firstIndex { $0 === g } })
+      },
+      active: active,
       groups: groups.map { SessionStore.Group(name: $0.name, color: $0.color.rawValue, collapsed: $0.collapsed) })
   }
 
@@ -561,18 +564,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   func restore(_ session: SessionStore.Session) {
     restoring = true
     defer { restoring = false }
-    let active = min(max(session.active, 0), session.urls.count - 1)
+    let active = min(max(session.active, 0), session.tabs.count - 1)
     let groups = session.groups.map { saved -> TabGroup in
       let group = TabGroup(name: saved.name, color: GroupColor(rawValue: saved.color) ?? .grey)
       group.collapsed = saved.collapsed
       return group
     }
-    for (i, url) in session.urls.enumerated() {
-      let title = i < session.titles.count ? session.titles[i] : nil
-      let group = i < session.tabGroups.count ? session.tabGroups[i].flatMap { groups.indices.contains($0) ? groups[$0] : nil } : nil
-      openTab(url: url, foreground: false, title: title, deferred: i != active, how: .restore, group: group)
+    for (i, entry) in session.tabs.enumerated() {
+      let group = entry.group.flatMap { groups.indices.contains($0) ? groups[$0] : nil }
+      openTab(url: entry.url, foreground: false, title: entry.title, deferred: i != active, how: .restore, group: group)
     }
-    select(index: tabs.count - session.urls.count + active)
+    select(index: tabs.count - session.tabs.count + active)
   }
 
   // MARK: Groups (as in Chrome)

@@ -8,12 +8,16 @@ enum SessionStore {
   private static var pending: DispatchWorkItem?
 
   struct Session {
-    var urls: [String]
-    var titles: [String] = []
+    var tabs: [Entry]
     var active: Int
-    /// Per tab: index into `groups`, or nil.
-    var tabGroups: [Int?] = []
     var groups: [Group] = []
+  }
+
+  struct Entry {
+    var url: String
+    var title = ""
+    /// Index into `groups`.
+    var group: Int?
   }
 
   struct Group {
@@ -27,18 +31,17 @@ enum SessionStore {
           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
           let tabs = object["tabs"] as? [Any], !tabs.isEmpty else { return nil }
     // Entries are {"url", "title", "group"?}; older sessions stored bare URL strings.
-    let entries: [(String, String, Int?)] = tabs.compactMap { entry in
-      if let url = entry as? String { return (url, "", nil) }
+    let entries: [Entry] = tabs.compactMap { entry in
+      if let url = entry as? String { return Entry(url: url) }
       guard let dict = entry as? [String: Any], let url = dict["url"] as? String else { return nil }
-      return (url, dict["title"] as? String ?? "", dict["group"] as? Int)
+      return Entry(url: url, title: dict["title"] as? String ?? "", group: dict["group"] as? Int)
     }
     guard !entries.isEmpty else { return nil }
     let groups = (object["groups"] as? [[String: Any]] ?? []).map { g in
       Group(name: g["name"] as? String ?? "", color: g["color"] as? String ?? "grey",
             collapsed: g["collapsed"] as? Bool ?? false)
     }
-    return Session(urls: entries.map(\.0), titles: entries.map(\.1), active: object["active"] as? Int ?? 0,
-                   tabGroups: entries.map(\.2), groups: groups)
+    return Session(tabs: entries, active: object["active"] as? Int ?? 0, groups: groups)
   }
 
   /// Debounced so a burst of navigations writes once.
@@ -55,9 +58,9 @@ enum SessionStore {
   }
 
   private static func write(_ session: Session) {
-    let tabs = session.urls.enumerated().map { i, url -> [String: Any] in
-      var entry: [String: Any] = ["url": url, "title": i < session.titles.count ? session.titles[i] : ""]
-      if i < session.tabGroups.count, let group = session.tabGroups[i] { entry["group"] = group }
+    let tabs = session.tabs.map { tab -> [String: Any] in
+      var entry: [String: Any] = ["url": tab.url, "title": tab.title]
+      if let group = tab.group { entry["group"] = group }
       return entry
     }
     let groups = session.groups.map { ["name": $0.name, "color": $0.color, "collapsed": $0.collapsed] as [String: Any] }

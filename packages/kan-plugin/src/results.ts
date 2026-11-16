@@ -3,7 +3,7 @@ import type {
 } from "./types.js";
 
 /** Result types by command; commands not listed return unknown. */
-export interface Results {
+export type Results = {
   "app.info": AppInfo;
   "app.plugins": { directory: string; plugins: PluginInfo[] };
   "tab.list": Tab[];
@@ -17,4 +17,4 @@ export interface Results {
   "panel.open": PanelState;
   "panel.close": PanelState;
   "panel.toggle": PanelToggled;
-}
+};

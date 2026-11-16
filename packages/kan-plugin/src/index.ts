@@ -15,10 +15,10 @@ export type { Results } from "./results.js";
 export type * from "./types.js";
 export { pageTransport, type Transport } from "./transport.js";
 
-export interface ClientOptions {
+export type ClientOptions = {
   /** How requests reach Kan; default: the plugin page's bridge. */
   transport?: Transport;
-}
+};
 
 /** A client for Kan: `kan.<group>.<verb>(params)` for every command, plus
  * `kan.call(method, params)` and `kan.on(event, handler)`. */

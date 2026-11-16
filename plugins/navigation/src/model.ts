@@ -3,7 +3,7 @@
 
 import type { Graph, GraphEdge, GraphNode } from "@kan/plugin";
 
-export interface Page extends GraphNode {
+export type Page = GraphNode & {
   /** Site shown under the title ("file" for local files). */
   host: string;
   /** Title, told apart from other pages with the same title. */
@@ -13,15 +13,15 @@ export interface Page extends GraphNode {
   /** When the page was first seen (pages only reached from before the range: 0). */
   start: number;
   depth: number;
-}
+};
 
-export interface Forest {
+export type Forest = {
   pages: Map<number, Page>;
   /** The page that first led to each page, and how. */
   parent: Map<number, { id: number; edge: GraphEdge }>;
   /** Depth-first, roots in time order: the order of the Path view. */
   order: Page[];
-}
+};
 
 export function forest(graph: Graph): Forest {
   const pages = new Map<number, Page>();

@@ -12,25 +12,25 @@ import type { Client } from "./index.js";
 import type { Tab } from "./types.js";
 
 /** A tab opened (not one restored with the session). */
-export interface TabCreatedEvent {
+export type TabCreatedEvent = {
   type: "tab.created";
   time: number;
   tab: Tab;
   /** The tab it was opened from. */
   opener?: number;
-}
+};
 
 /** A tab's address or title changed. */
-export interface TabUpdatedEvent {
+export type TabUpdatedEvent = {
   type: "tab.updated";
   time: number;
   tab: Tab;
   /** Only what changed. */
   changed: { url?: string; title?: string };
-}
+};
 
 /** A tab's group changed: grouped, moved to another group, or ungrouped. */
-export interface TabGroupedEvent {
+export type TabGroupedEvent = {
   type: "tab.grouped";
   time: number;
   tab: Tab;
@@ -40,7 +40,7 @@ export interface TabGroupedEvent {
   to?: number;
   /** Who moved it: "human", "agent:<name>", "plugin:<id>". */
   by: string;
-}
+};
 
 export type BackgroundEvent = TabCreatedEvent | TabUpdatedEvent | TabGroupedEvent;
 

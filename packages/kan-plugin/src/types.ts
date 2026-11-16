@@ -1,6 +1,6 @@
 // What common commands return. Times are Unix milliseconds.
 
-export interface Tab {
+export type Tab = {
   id: number;
   url: string;
   title: string;
@@ -14,19 +14,19 @@ export interface Tab {
   devtools: boolean;
   zoom: number;
   group?: number;
-}
+};
 
-export interface Group {
+export type Group = {
   id: number;
   name: string;
   color: string;
   collapsed: boolean;
   /** Tab ids, in order. */
   tabs: number[];
-}
+};
 
 /** A visit in history.search. */
-export interface Visit {
+export type Visit = {
   id: number;
   url: string;
   title: string;
@@ -41,10 +41,10 @@ export interface Visit {
   search?: string;
   /** Time actively looked at, when Kan timed it. */
   active_ms?: number;
-}
+};
 
 /** A page in history.graph. */
-export interface GraphNode {
+export type GraphNode = {
   id: number;
   url: string;
   title: string;
@@ -58,19 +58,19 @@ export interface GraphNode {
   active_ms?: number;
   /** Tabs showing the page now. */
   tabs: number[];
-}
+};
 
 /** One page leading to another: a link in the same tab, or a new tab. */
-export interface GraphEdge {
+export type GraphEdge = {
   from: number;
   to: number;
   kind: "link" | "tab";
   first: number;
   count: number;
   search?: string;
-}
+};
 
-export interface Graph {
+export type Graph = {
   nodes: GraphNode[];
   edges: GraphEdge[];
   /** The page the graph is drawn around, when one was given. */
@@ -78,31 +78,31 @@ export interface Graph {
   truncated: boolean;
   since: number;
   until: number;
-}
+};
 
-export interface TimeItem {
+export type TimeItem = {
   url?: string;
   title?: string;
   host?: string;
   active_ms: number;
   visits: number;
-}
+};
 
-export interface TimeReport {
+export type TimeReport = {
   since: number;
   until?: number;
   total_ms: number;
   items: TimeItem[];
-}
+};
 
-export interface PageText {
+export type PageText = {
   tab: number;
   url: string;
   title: string;
   text: string;
-}
+};
 
-export interface AppInfo {
+export type AppInfo = {
   version: string;
   cdpPort: number;
   defaultBrowser: boolean;
@@ -114,9 +114,9 @@ export interface AppInfo {
   panelOpen: boolean;
   /** What the person looks at: {tab, visit}, or why nothing (inactive, hidden, locked, idle, no page). */
   attention: { tab: number; visit: number } | string;
-}
+};
 
-export interface PluginInfo {
+export type PluginInfo = {
   id: string;
   path: string;
   builtin: boolean;
@@ -128,15 +128,15 @@ export interface PluginInfo {
   sidePanel?: string;
   /** Why it does not load. */
   error?: string;
-}
+};
 
 /** panel.open and panel.close: the plugin in the side panel. */
-export interface PanelState {
+export type PanelState = {
   panel: string | null;
-}
+};
 
 /** panel.toggle: also whether the panel is shown (with a plugin, or asking for one). */
-export interface PanelToggled {
+export type PanelToggled = {
   panel: string | null;
   panelOpen: boolean;
-}
+};

@@ -56,12 +56,12 @@ for (const [group, list] of groups) {
   for (const c of list) {
     if (!c.params.length) continue;
     file += `/** Parameters of \`${c.name}\` (kan ${group} ${c.verb}). */\n`;
-    file += `export interface ${pascal(group)}${pascal(c.verb)}Params {\n`;
+    file += `export type ${pascal(group)}${pascal(c.verb)}Params = {\n`;
     for (const p of c.params) {
       file += doc(p.summary, "  ");
       file += `  ${/^[a-z_][a-z0-9_]*$/i.test(p.name) ? p.name : JSON.stringify(p.name)}${p.required ? "" : "?"}: ${type(p)};\n`;
     }
-    file += "}\n\n";
+    file += "};\n\n";
   }
   file += `/** \`kan ${group} …\`: ${list.length} command${list.length === 1 ? "" : "s"}. */\n`;
   file += `export const ${camel(group)} = (call: Call) => ({\n`;
