@@ -6,7 +6,8 @@
 // Range too: a large PDF's reader asks for the parts it needs. Chromium
 // then skips to the range's start in what comes back (Skip): nothing to
 // skip when the site answered with that part (206), the bytes before it
-// when the site sent the whole (200).
+// when the site sent the whole (200). A file:// address is read from this
+// Mac instead (KanFileFetch.h).
 #pragma once
 
 #include <algorithm>
@@ -44,7 +45,7 @@ class FetchHandler : public CefResourceHandler, public CefURLRequestClient {
     CefURLParts parts;
     std::string scheme = CefParseURL(url_, parts) ? Lower(CefString(&parts.scheme)) : "";
     if (scheme != "http" && scheme != "https") {
-      Fail(400, "kan: fetch takes an http(s) url, as ?url=<encodeURIComponent(address)>: \"" + url_ + "\"");
+      Fail(400, "kan: fetch takes an http(s) or file url, as ?url=<encodeURIComponent(address)>: \"" + url_ + "\"");
       handle_request = true;
       return true;
     }

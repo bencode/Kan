@@ -15,6 +15,7 @@
 #include "include/wrapper/cef_message_router.h"
 #include "include/wrapper/cef_stream_resource_handler.h"
 #include "KanFetch.h"
+#include "KanFileFetch.h"
 #include "KanPluginScheme.h"
 
 @interface KanApplication () <CefAppProtocol> {
@@ -144,7 +145,12 @@ class KanPluginSchemeFactory : public CefSchemeHandlerFactory {
       for (NSURLQueryItem *item in components.queryItems) {
         if ([item.name isEqualToString:@"url"]) target = item.value;
       }
-      return new kan::FetchHandler(target ? std::string(target.UTF8String) : "");
+      std::string address = target ? std::string(target.UTF8String) : "";
+      CefURLParts target_parts;
+      if (CefParseURL(address, target_parts) && kan::Lower(CefString(&target_parts.scheme)) == "file") {
+        return new kan::FileFetchHandler(address);
+      }
+      return new kan::FetchHandler(address);
     }
     NSString *plugin = PluginId(url);
     NSString *decoded = [[NSString stringWithUTF8String:path.c_str()] stringByRemovingPercentEncoding];

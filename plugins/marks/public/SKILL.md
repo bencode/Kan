@@ -31,7 +31,7 @@ Quote text exactly as you read it (case and spacing do not matter); add `prefix`
 
 PDFs are read and marked a page at a time, never whole.
 
-1. Open it in Marks' PDF reader: `kan open "kan://marks/pdf.html?src=<encodeURIComponent(PDF address)>"` (any http(s) PDF; Kan fetches it for the reader).
+1. Open it in Marks' PDF reader: `kan open "kan://marks/pdf.html?src=<encodeURIComponent(PDF address)>"` (any http(s) PDF, or a local one as `file:///…`; Kan fetches it for the reader).
 2. Read it with `kan page eval … --tab N` (calls wait while the PDF arrives; if `__kanPdf` is not there yet, the reader is still starting: ask again):
    - `window.__kanPdf.info()`: `{ title, pages, outline: [{ title, depth, page? }] }`, the PDF's own table of contents;
    - `window.__kanPdf.text(n)`: page `n`'s text. Read only the pages you need; `kan page text` gives only the pages laid out so far.
