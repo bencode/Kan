@@ -17,6 +17,7 @@ Status: early prototype. Not ready for daily use.
 | `Sources/KanCLI` | `kan` command-line client |
 | `packages/kan-plugin` | `@kan/plugin`: the typed client plugins use, generated from the command table |
 | `plugins` | Plugins that come with Kan, built and copied into the app bundle |
+| `assets` | The app icon: `icon.svg`, and `Kan.icns` made from it by `scripts/icon.sh` |
 | `scripts/cef.sh` | Fetches the pinned CEF binary distribution and builds `libcef_dll_wrapper` |
 | `scripts/bundle.sh` | Builds everything and assembles `build/Kan.app` |
 

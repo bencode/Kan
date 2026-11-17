@@ -24,6 +24,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resourc
 cp "$BIN/KanApp" "$APP/Contents/MacOS/Kan"
 # Not in MacOS/: "kan" and "Kan" collide on case-insensitive volumes.
 cp "$BIN/kan" "$APP/Contents/Resources/bin/kan"
+cp assets/Kan.icns "$APP/Contents/Resources/Kan.icns"
 ditto "vendor/cef/Release/Chromium Embedded Framework.framework" \
   "$APP/Contents/Frameworks/Chromium Embedded Framework.framework"
 # Web projects (a folder with package.json): installed exactly as locked and
@@ -80,6 +81,7 @@ EOF
 
 # http/https and HTML files make Kan eligible as the default web browser.
 plist "$APP/Contents/Info.plist" Kan "$ID" "<key>NSPrincipalClass</key><string>KanApplication</string>
+<key>CFBundleIconFile</key><string>Kan</string>
 <key>CFBundleURLTypes</key><array><dict>
   <key>CFBundleURLName</key><string>Web site URL</string>
   <key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array>
