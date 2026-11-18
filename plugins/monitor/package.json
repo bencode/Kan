@@ -1,0 +1,24 @@
+{
+  "name": "kan-monitor",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Kan's Monitor: what Kan itself uses, process by process, for developing Kan",
+  "type": "module",
+  "scripts": {
+    "dev": "vite build --watch",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test": "node --test \"test/*.test.ts\"",
+    "build": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && npm test && vite build"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.1",
+    "@tsconfig/svelte": "^5.0.9",
+    "svelte": "^5.57.3",
+    "svelte-check": "^4.7.8",
+    "typescript": "^6.0.3",
+    "vite": "^8.3.8"
+  },
+  "dependencies": {
+    "@kan/plugin": "file:../../packages/kan-plugin"
+  }
+}

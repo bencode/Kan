@@ -1,0 +1,10 @@
+{
+  "name": "Monitor",
+  "version": "0.1.0",
+  "description": "What Kan itself uses: memory and CPU by process, and which tabs each runs. For developing Kan",
+  "icon": "icon.svg",
+  "enabled": false,
+  "side_panel": {
+    "default_path": "index.html"
+  }
+}

@@ -1,0 +1,42 @@
+/* Kan's page colours (Theme.page, Theme.line, Theme.hover), light and dark. */
+:root {
+  --bg: #fff; --fg: #1d1d1f; --dim: #86868b; --line: #dcdad4;
+  --hover: rgba(0, 0, 0, .045); --accent: #1a73e8; --busy: #c5221f; --chip: #f0efec;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1c1c1e; --fg: #f5f5f7; --dim: #98989d; --line: #3a3a3c;
+    --hover: rgba(255, 255, 255, .07); --accent: #8ab4f8; --busy: #f28b82; --chip: #2c2c2e;
+  }
+}
+* { box-sizing: border-box }
+html, body { margin: 0; background: var(--bg); color: var(--fg);
+  font: 13px/1.35 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif }
+
+/* Narrow in the side panel, a centred column in a tab. */
+main { max-width: 760px; margin: 0 auto; padding: 12px 0 16px }
+
+header { display: grid; grid-template-columns: 1fr 1fr auto; gap: 14px; padding: 0 14px 12px;
+  border-bottom: 1px solid var(--line) }
+.stat { display: flex; flex-direction: column; min-width: 0 }
+.stat .name { color: var(--dim); font-size: 11px }
+.stat .value { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap }
+
+section { padding-top: 10px }
+h2, .row { display: grid; grid-template-columns: minmax(0, 1fr) 64px 44px; gap: 8px; align-items: center }
+h2 { margin: 0; padding: 2px 14px; font-size: 11px; font-weight: 600; color: var(--dim) }
+.row { margin: 0 6px; padding: 3px 8px; border-radius: 6px; cursor: default }
+.row:hover { background: var(--hover) }
+.what { display: flex; flex-direction: column; min-width: 0; border: 0; padding: 0; background: none; color: inherit;
+  font: inherit; text-align: left; cursor: default }
+.link .label { color: var(--accent) }
+.label, .detail { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.detail { color: var(--dim); font-size: 11px }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap }
+.cpu { color: var(--dim) }
+.cpu.busy { color: var(--busy); font-weight: 600 }
+
+footer { margin-top: 12px; padding: 8px 14px 0; border-top: 1px solid var(--line); color: var(--dim); font-size: 11px }
+footer p { margin: 0 0 4px }
+.note { margin: 0; padding: 16px 14px; color: var(--dim) }
+.error { color: var(--busy) }
