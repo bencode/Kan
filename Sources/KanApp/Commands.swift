@@ -172,6 +172,7 @@ final class Commands {
                            "panelOpen": window.panelOpen,
                            "attention": window.activeTime.attention]))
     }
+    on("app.status") { call in call.reply(.success(AppStatus.read(windows: windows))) }
     on("app.config") { call in call.reply(.success(config.json)) }
     on("app.commands") { call in call.reply(.success(CommandTable.json)) }
     on("app.plugins") { call in

@@ -70,6 +70,9 @@ typedef NSString *_Nonnull (^KanPluginResolver)(NSString *plugin, NSString *path
 + (BOOL)startWithRemoteDebuggingPort:(int)port cachePath:(NSString *)cachePath;
 /// Number of CEF browsers that exist (created and not yet closed).
 + (NSInteger)liveBrowserCount;
+/// Every browser that currently has a CEF browser: tabs, side panels,
+/// DevTools and plugin backgrounds.
++ (NSArray<KanBrowser *> *)liveBrowsers;
 /// Call after every browser has closed; skips CefShutdown (which would
 /// CHECK-fail) if some are still alive.
 + (void)shutdown;
@@ -91,6 +94,9 @@ typedef void (^KanDevToolsCompletion)(BOOL success, NSString *json);
 @property(nonatomic, readonly) KanPageState pageState;
 /// crashed | killed | oom | launch-failed | integrity-failure | abnormal
 @property(nonatomic, readonly, copy, nullable) NSString *crashReason;
+/// The renderer process the page runs in, as reported when it started;
+/// 0 when unknown (no browser, no page yet, or the process died).
+@property(nonatomic, readonly) pid_t processID;
 
 /// Starts loading immediately.
 - (instancetype)initWithParent:(NSView *)parent url:(NSString *)url;

@@ -1,11 +1,12 @@
 import type {
-  AppInfo, Graph, Group, PageText, PanelState, PanelToggled, PluginInfo, Resource, Statement, Tab, TimeReport, Visit,
+  AppInfo, AppStatus, Graph, Group, PageText, PanelState, PanelToggled, PluginInfo, Resource, Statement, Tab, TimeReport, Visit,
   BrowserWindow,
 } from "./types.js";
 
 /** Result types by command; commands not listed return unknown. */
 export type Results = {
   "app.info": AppInfo;
+  "app.status": AppStatus;
   "app.plugins": { directory: string; plugins: PluginInfo[] };
   "tab.list": Tab[];
   "tab.open": Tab;

@@ -92,6 +92,11 @@ public enum CommandTable {
                 "version, CDP port, default browser, library (the folder for files worth keeping); the window "
                   + "(the caller's, else the one used last) with its side panel and attention",
                 [.window], interactive: false),
+    CommandSpec("app.status", "Kan Status",
+                "what Kan itself uses: its processes (browser, renderers, GPU, utilities) with pid, type, memory "
+                  + "(bytes, as Activity Monitor shows), cpuTime (ms since started; read twice for a rate), the tabs "
+                  + "and other pages each renderer runs; kan.db's size; `at` (epoch ms) of the reading",
+                interactive: false),
     CommandSpec("app.config", "Settings", "the settings file (path, values, any error); edit it to change settings",
                 interactive: false),
     CommandSpec("app.plugins", "Plugins",

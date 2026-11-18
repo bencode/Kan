@@ -56,6 +56,7 @@
 - (void)devToolsEvent:(NSString *)method json:(NSString *)json;
 - (void)faviconURLsChanged:(NSArray<NSString *> *)urls;
 - (void)renderProcessTerminated:(NSString *)reason;
+- (void)setProcessID:(pid_t)pid;
 - (void)failInPageCalls;
 - (void)becameUnresponsive:(CefRefPtr<CefUnresponsiveProcessCallback>)callback;
 - (void)becameResponsive;
@@ -66,6 +67,9 @@ namespace {
 
 CefScopedLibraryLoader *g_loader = nullptr;
 int g_live = 0;
+// Every KanBrowser whose CEF browser exists (tabs, side panels, DevTools,
+// plugin backgrounds), for app.status.
+NSHashTable<KanBrowser *> *g_browsers = [NSHashTable weakObjectsHashTable];
 bool g_inWork = false;
 
 NSString *ToNS(const CefString &s) {
@@ -285,6 +289,11 @@ class KanClient : public CefClient,
   bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                                 CefProcessId source_process,
                                 CefRefPtr<CefProcessMessage> message) override {
+    // KanHelper reports the renderer's pid when a main frame's page starts.
+    if (message->GetName() == "kan.pid") {
+      if (frame && frame->IsMain()) [owner_ setProcessID:message->GetArgumentList()->GetInt(0)];
+      return true;
+    }
     return router_->OnProcessMessageReceived(browser, frame, source_process, message);
   }
   bool OnBeforeBrowse(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
@@ -510,6 +519,10 @@ class KanFaviconCallback : public CefDownloadImageCallback {
   return g_live;
 }
 
++ (NSArray<KanBrowser *> *)liveBrowsers {
+  return g_browsers.allObjects;
+}
+
 + (void)shutdown {
   // Browsers finish closing through blocks queued on the main queue (see
   // DoClose), so run the main run loop while waiting, not just sleep.
@@ -652,6 +665,7 @@ class KanFaviconCallback : public CefDownloadImageCallback {
 - (void)didCreate:(CefRefPtr<CefBrowser>)browser {
   browser_ = browser;
   creating_ = NO;
+  [g_browsers addObject:self];
   if (closed_) {  // the tab was closed while its browser was being created
     browser->GetHost()->CloseBrowser(true);
     return;
@@ -676,6 +690,8 @@ class KanFaviconCallback : public CefDownloadImageCallback {
 }
 
 - (void)didClose {
+  [g_browsers removeObject:self];
+  _processID = 0;
   devtoolsRegistration_ = nullptr;
   browser_ = nullptr;
   unresponsive_ = nullptr;
@@ -702,7 +718,12 @@ class KanFaviconCallback : public CefDownloadImageCallback {
     [self.delegate browserDidChangePageState:self];
 }
 
+- (void)setProcessID:(pid_t)pid {
+  _processID = pid;
+}
+
 - (void)renderProcessTerminated:(NSString *)reason {
+  _processID = 0;
   unresponsive_ = nullptr;
   [self setPageState:KanPageStateCrashed reason:reason];
   // Nothing will ever answer calls that were waiting on the dead renderer.

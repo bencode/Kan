@@ -164,6 +164,31 @@ export type PageText = {
   text: string;
 };
 
+/** One of Kan's processes, from app.status. */
+export type KanProcess = {
+  pid: number;
+  /** browser (the app), renderer, gpu-process, utility:<service>, … */
+  type: string;
+  /** Bytes: the footprint Activity Monitor shows. */
+  memory: number;
+  /** Milliseconds of CPU (user + system) since the process started. */
+  cpuTime: number;
+  /** Epoch ms. */
+  started?: number;
+  /** Tabs this renderer runs. */
+  tabs?: number[];
+  /** Other pages it runs: side panels, DevTools, plugin backgrounds. */
+  pages?: string[];
+};
+
+/** What Kan itself uses; read twice for CPU rates (Δ cpuTime / Δ at). */
+export type AppStatus = {
+  /** Epoch ms of this reading. */
+  at: number;
+  processes: KanProcess[];
+  db?: { path: string; bytes: number; walBytes: number };
+};
+
 export type AppInfo = {
   version: string;
   cdpPort: number;

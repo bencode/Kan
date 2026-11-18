@@ -1,5 +1,7 @@
 #include <string>
 
+#include <unistd.h>
+
 #include "include/cef_app.h"
 #include "include/wrapper/cef_library_loader.h"
 #include "include/wrapper/cef_message_router.h"
@@ -66,7 +68,13 @@ class KanHelperApp : public CefApp, public CefRenderProcessHandler {
 
   void OnContextCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                         CefRefPtr<CefV8Context> context) override {
-    if (!frame->IsMain() || !kan::IsPluginURL(frame->GetURL())) return;
+    if (!frame->IsMain()) return;
+    // Tell Kan which process this page runs in (app.status), each time a
+    // page starts: a navigation can move the tab to another process.
+    CefRefPtr<CefProcessMessage> pid = CefProcessMessage::Create("kan.pid");
+    pid->GetArgumentList()->SetInt(0, getpid());
+    frame->SendProcessMessage(PID_BROWSER, pid);
+    if (!kan::IsPluginURL(frame->GetURL())) return;
     router_->OnContextCreated(browser, frame, context);
     CefRefPtr<CefV8Value> result;
     CefRefPtr<CefV8Exception> exception;
