@@ -216,6 +216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
       command("window.tabs-vertical"),
       command("window.tabs-collapse", [:], "L"),
       command("panel.toggle"),
+    ] + panelShortcuts().map(indented) + [
       .separator(),
       command("page.stop", [:], "."),
       hidden(command("page.reload", [:], "r")),
@@ -255,6 +256,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
     ])
     NSApp.windowsMenu = main.items.last?.submenu
     return main
+  }
+
+  /// A menu item for each side panel whose manifest gives it a shortcut
+  /// (`"side_panel": {"shortcut": "cmd+shift+k"}`): it shows or hides that
+  /// panel. Read once, when Kan starts; a shortcut Kan already uses stays Kan's.
+  private func panelShortcuts() -> [NSMenuItem] {
+    Plugins.panels().compactMap { panel in
+      guard let keys = panel.shortcut else { return nil }
+      guard let event = try? KeyInput.events(for: keys, window: nil).first,
+            let key = event.charactersIgnoringModifiers else {
+        NSLog("[kan] plugin \(panel.id): side_panel.shortcut \"\(keys)\" is not a key combination")
+        return nil
+      }
+      var mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+      // AppKit's convention: the shifted character ("K", "}") implies Shift,
+      // except back-tab, which keeps it.
+      if key != "\u{19}" { mods.remove(.shift) }
+      return menuTarget.item("panel.toggle", ["plugin": panel.id], title: panel.name, key: key, mods: mods)
+    }
   }
 }
 

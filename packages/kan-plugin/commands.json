@@ -10,7 +10,7 @@
         "type": "int"
       }
     ],
-    "summary": "version, CDP port, default browser, library (the folder for files worth keeping); the window (the caller's, else the one used last) with its side panel and attention",
+    "summary": "version, CDP port, default browser, library (the folder for files worth keeping); the window (the caller's, else the one used last) with the tab it shows (as tab.list reports it), its side panel and attention",
     "title": "About Kan"
   },
   {
@@ -1347,6 +1347,13 @@
     "name": "panel.toggle",
     "params": [
       {
+        "name": "plugin",
+        "positional": false,
+        "required": false,
+        "summary": "plugin id, from kan app plugins",
+        "type": "string"
+      },
+      {
         "name": "window",
         "positional": false,
         "required": false,
@@ -1354,7 +1361,7 @@
         "type": "int"
       }
     ],
-    "summary": "open or close the side panel",
+    "summary": "open or close the side panel; with plugin: close it if it shows that plugin, else show that plugin (its manifest's side_panel.shortcut runs this)",
     "title": "Show Side Panel"
   },
   {
@@ -1391,6 +1398,27 @@
     ],
     "summary": "run a plugin's background once on an event, with real effects (to try it on a running Kan); replies when it finishes, with ms and error",
     "title": "Run Plugin Background"
+  },
+  {
+    "name": "socket.request",
+    "params": [
+      {
+        "name": "path",
+        "positional": true,
+        "required": true,
+        "summary": "socket path, absolute or ~/…",
+        "type": "string"
+      },
+      {
+        "name": "message",
+        "positional": true,
+        "required": true,
+        "summary": "the JSON value to send, e.g. {\"method\": \"ping\"}",
+        "type": "json"
+      }
+    ],
+    "summary": "send one JSON line to a local Unix socket and reply with the first line it answers (as JSON when it is JSON); a connection per request. A plugin page reaches only the sockets its manifest lists (\"sockets\": [\"~/.config/herdr/herdr.sock\"]); --timeout bounds the wait",
+    "title": "Socket Request"
   },
   {
     "name": "cdp.call",
