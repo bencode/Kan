@@ -1,0 +1,87 @@
+// herdr's API, from this page: each request is one JSON line to herdr's
+// socket through Kan's socket.request (the manifest lists the socket).
+import type { Client } from "@kan/plugin";
+
+export const SOCKET = "~/.config/herdr/herdr.sock";
+
+/** An agent as herdr's agent.list reports it (the fields used here). */
+export type Agent = {
+  pane_id: string;
+  /** Its unique name, if it has one; commands also take the pane id. */
+  name?: string;
+  /** The kind: claude, codex, pi, … */
+  agent: string;
+  agent_status: Status;
+  cwd?: string;
+  foreground_cwd?: string;
+  terminal_title_stripped?: string;
+  workspace_id?: string;
+  focused?: boolean;
+  /** The agent's own session: its id, or its file (`kind: "path"`). */
+  agent_session?: { kind: string; value: string };
+  /** Rises when its state changes: the larger, the more recently active. */
+  state_change_seq?: number;
+};
+
+export type Status = "idle" | "working" | "blocked" | "done" | "unknown";
+
+/** herdr's error, with its code (agent_blocked, agent_not_found, …). */
+export class HerdrError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+let sequence = 0;
+
+export function herdr(kan: Client) {
+  async function request<T>(method: string, params: object = {}, timeout = 10_000): Promise<T> {
+    const id = `kan-agents:${++sequence}`;
+    const reply = (await kan.call("socket.request", {
+      path: SOCKET,
+      message: { id, method, params },
+      timeout,
+    })) as { result?: T; error?: { code: string; message: string } };
+    if (reply.error) throw new HerdrError(reply.error.code, reply.error.message);
+    return reply.result as T;
+  }
+
+  return {
+    list: async () => (await request<{ agents: Agent[] }>("agent.list")).agents,
+    /** What the agent's terminal shows, soft wraps joined; for an idle agent
+     * herdr can bring back more than the screen holds. */
+    read: async (target: string, lines = 400) => {
+      const read = (params: object) =>
+        request<{ read: { text: string } }>("agent.read", { target, ...params }).then(r => r.read.text);
+      try {
+        return await read({ source: "recent_unwrapped", lines });
+      } catch (e) {
+        // While it waits on the person, an agent on the alternate screen
+        // (Codex, Claude) gives only what is on screen.
+        if (e instanceof HerdrError && e.code !== "agent_not_found") return read({ source: "visible" });
+        throw e;
+      }
+    },
+    /** Type text and Enter into the agent; refused while it is blocked. */
+    /** Only what the agent's terminal shows now. */
+    screen: async (target: string) =>
+      (await request<{ read: { text: string } }>("agent.read", { target, source: "visible" })).read.text,
+    prompt: (target: string, text: string) => request("agent.prompt", { target, text }),
+    sendKeys: (target: string, keys: string[]) => request("agent.send_keys", { target, keys }),
+    /** Show the agent's pane in herdr. */
+    focus: (target: string) => request("agent.focus", { target }),
+    /** A new herdr workspace in `cwd` running a new agent of `kind`, named
+     * `name`; resolves when the agent is ready for input. */
+    start: async (name: string, kind: string, cwd: string) => {
+      const created = await request<{ root_pane: { pane_id: string } }>("workspace.create", {
+        cwd, label: name, focus: false,
+      });
+      await request("agent.start", { name, kind, pane_id: created.root_pane.pane_id, timeout_ms: 60_000 }, 70_000);
+      return name;
+    },
+  };
+}
+
+export type Herdr = ReturnType<typeof herdr>;

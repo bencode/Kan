@@ -1,0 +1,12 @@
+{
+  "name": "Agents",
+  "version": "0.1.0",
+  "description": "The coding agents herdr runs: their state, and a chat with each, beside the page",
+  "icon": "icon.svg",
+  "enabled": false,
+  "side_panel": {
+    "default_path": "index.html",
+    "shortcut": "cmd+shift+k"
+  },
+  "sockets": ["~/.config/herdr/herdr.sock"]
+}
