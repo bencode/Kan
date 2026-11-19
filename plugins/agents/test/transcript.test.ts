@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Agent } from "../src/herdr.ts";
-import { blocks, detail, parser, sessionFile } from "../src/transcript.ts";
+import { blocks, busy, detail, parser, sessionFile } from "../src/transcript.ts";
 
 function read(kind: string, records: object[]) {
   const p = parser(kind)!;
@@ -107,4 +107,12 @@ test("runs of three or more tool calls fold into steps", () => {
   const out = blocks([say, tool(1), tool(2), say, tool(3), tool(4), tool(5), say]);
   assert.deepEqual(out.map(b => (b.kind === "steps" ? `steps:${b.tools.length}` : b.item.kind)),
     ["assistant", "tool", "tool", "assistant", "steps:3", "assistant"]);
+});
+
+test("the session says the agent is on it while the last thing is the person's, or a call without result", () => {
+  assert.equal(busy([{ kind: "assistant", text: "a" }, { kind: "user", text: "q" }]), true);
+  assert.equal(busy([{ kind: "tool", name: "bash", detail: "" }]), true);
+  assert.equal(busy([{ kind: "tool", name: "bash", detail: "", output: "" }]), false);
+  assert.equal(busy([{ kind: "assistant", text: "done" }]), false);
+  assert.equal(busy([]), false);
 });

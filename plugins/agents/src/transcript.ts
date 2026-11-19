@@ -120,12 +120,13 @@ function codexLine() {
         case "Reasoning": return;
         case "CommandExecution": {
           const command = item.parsed_cmd?.[0]?.cmd ?? (Array.isArray(item.command) ? item.command.at(-1) : "");
-          return add({ kind: "tool", name: "exec", detail: command, output: item.aggregated_output,
+          // Finished items: a missing output is an empty one, not one to come.
+          return add({ kind: "tool", name: "exec", detail: command, output: item.aggregated_output ?? "",
             error: item.exit_code !== undefined && item.exit_code !== 0 });
         }
         default: {
           const { type, id, ...rest } = item;
-          return add({ kind: "tool", name: type ?? "tool", detail: detail(rest) });
+          return add({ kind: "tool", name: type ?? "tool", detail: detail(rest), output: "" });
         }
       }
     }
@@ -176,6 +177,14 @@ export function blocks(items: Item[], run = 3): Block[] {
   }
   flush();
   return out;
+}
+
+/** Whether the session says the agent is still on it: the last thing in
+ * it is the person's message, or a tool call with no result yet. (herdr
+ * does not always see it working, pi's for one.) */
+export function busy(items: Item[]): boolean {
+  const last = items.at(-1);
+  return last?.kind === "user" || (last?.kind === "tool" && last.output === undefined);
 }
 
 /** The text in a content value: a string, or blocks with text. */

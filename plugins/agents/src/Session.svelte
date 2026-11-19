@@ -9,7 +9,7 @@
   import { HerdrError, type Agent, type Herdr } from "./herdr";
   import { markdown } from "./markdown";
   import { answerKeys, label, target, tidy } from "./model";
-  import { blocks, parser, sessionFile, type Item } from "./transcript";
+  import { blocks, busy, parser, sessionFile, type Item } from "./transcript";
 
   let { agent, api }: { agent: Agent; api: Herdr } = $props();
 
@@ -44,11 +44,12 @@
 
   async function read() {
     try {
-      if (follower && !terminal) {
+      if (follower) {
+        // Until the file is there (an agent may write it only once it is
+        // asked something), the terminal; then the chat.
         const lines = await follower.read();
-        if (lines === null) {
-          terminal = true;  // not written yet, or elsewhere
-        } else if (lines.length) {
+        terminal = lines === null;
+        if (lines?.length) {
           lines.forEach(line => parse!.push(line));
           clipped = follower.clipped;
           await show(() => (items = parse!.items.map(item => ({ ...item }))));
@@ -190,7 +191,7 @@
         {/if}
         {/if}
       {/each}
-      {#if status === "working"}
+      {#if status === "working" || (status !== "blocked" && busy(items))}
         <div class="working"><span class="dot working"></span> {label(agent)} is working…</div>
       {/if}
     {/if}
