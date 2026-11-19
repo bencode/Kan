@@ -1,46 +1,61 @@
 <script lang="ts">
   // One session as a chat, from the agent's own session file (Claude Code,
-  // Codex, pi), read as it grows; for other kinds, or before the file
-  // exists, what its terminal shows. While it waits on the person, the
-  // question as the terminal shows it and keys to answer; then a box that
-  // types into it.
+  // Codex, pi), read as it grows and told into turns (chat/, from Isbell);
+  // for other kinds, or until the file is there, what its terminal shows.
+  // While it waits on the person, the question as the terminal shows it and
+  // keys to answer; then a box that types into it.
   import { tick, untrack } from "svelte";
+  import { entriesOf, readsRecord, turnsOf } from "./chat/turns.ts";
+  import type { ChatTurn } from "./chat/types.ts";
+  import Conversation, { type Pending } from "./Conversation.svelte";
   import { follow } from "./follow";
   import { HerdrError, type Agent, type Herdr } from "./herdr";
-  import { markdown } from "./markdown";
   import { answerKeys, label, target, tidy } from "./model";
-  import { blocks, busy, parser, sessionFile, type Item } from "./transcript";
+  import { sessionFile } from "./session-file";
 
   let { agent, api }: { agent: Agent; api: Herdr } = $props();
 
   const every = 1200;
-  /** Items shown at first; earlier ones come on asking. */
-  const page = 150;
+  /** Turns shown at first; earlier ones come on asking. */
+  const page = 40;
+  const names: Record<string, string> = { claude: "Claude", codex: "Codex", pi: "pi" };
 
   // The parent shows a new Session for another agent ({#key}), so these
   // stay for the agent this one was made for.
   const first = untrack(() => agent);
   const name = target(first);
-  const file = sessionFile(first);
-  const parse = file ? parser(first.agent) : null;
-  const follower = file && parse ? follow(file) : null;
+  const kind = first.agent;
+  const file = readsRecord(kind) ? sessionFile(first) : null;
+  const follower = file ? follow(file) : null;
+  /** The record's lines read so far, parsed. */
+  const records: unknown[] = [];
 
-  let items = $state.raw<Item[]>([]);
+  let turns = $state.raw<ChatTurn[]>([]);
   let shown = $state(page);
   let clipped = $state(false);
   /** No session file to read: the terminal instead. */
   let terminal = $state(!follower);
   let screen = $state("");
   let question = $state("");
+  let pending = $state<Pending[]>([]);
   let draft = $state("");
   let error = $state("");
   let sending = $state(false);
   let scroller: HTMLElement | undefined = $state();
   let input: HTMLTextAreaElement | undefined = $state();
-  let pinned = true;
 
   const status = $derived(agent.agent_status);
-  const visible = $derived(blocks(items.slice(Math.max(0, items.length - shown))));
+  const visible = $derived(turns.slice(Math.max(0, turns.length - shown)));
+  /** herdr does not always see an agent working (pi's), so the record says
+   * so too: the last turn has its question and no end, or a call running. */
+  const working = $derived(status === "working" || (status !== "blocked" && unfinished(turns.at(-1))));
+
+  function unfinished(turn: ChatTurn | undefined): boolean {
+    if (!turn) return false;
+    const last = turn.items.at(-1);
+    if (last?.kind === "tool") return !last.done;
+    return !!turn.you && turn.took === undefined && !turn.items.some(i => i.kind === "text");
+  }
 
   async function read() {
     try {
@@ -50,9 +65,17 @@
         const lines = await follower.read();
         terminal = lines === null;
         if (lines?.length) {
-          lines.forEach(line => parse!.push(line));
+          for (const line of lines) {
+            try { records.push(JSON.parse(line)); } catch { /* a part of a line, where reading began */ }
+          }
           clipped = follower.clipped;
-          await show(() => (items = parse!.items.map(item => ({ ...item }))));
+          const next = turnsOf(entriesOf(kind, records));
+          await show(() => {
+            turns = next;
+            // What was sent is shown until the record has it.
+            const asked = new Set(next.slice(-5).map(t => t.you?.text.trim()));
+            pending = pending.filter(p => !asked.has(p.text.trim()));
+          });
         }
       }
       if (terminal) {
@@ -69,7 +92,7 @@
 
   /** Change what is shown, staying at the bottom if the person was there. */
   async function show(change: () => void) {
-    pinned = !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+    const pinned = !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
     change();
     await tick();
     if (pinned && scroller) scroller.scrollTop = scroller.scrollHeight;
@@ -112,6 +135,7 @@
     try {
       await api.prompt(name, prompt);
       draft = "";
+      if (follower && !terminal) await show(() => (pending = [...pending, { text: prompt, at: Date.now() }]));
       if (scroller) scroller.scrollTop = scroller.scrollHeight;
       setTimeout(read, 300);
     } catch (e) {
@@ -137,77 +161,37 @@
     event.preventDefault();
     send();
   }
-
-  /** A long tool output, cut for showing. */
-  function cut(text: string | undefined): string {
-    if (!text) return "";
-    return text.length > 6000 ? text.slice(0, 6000) + "\n…" : text;
-  }
 </script>
 
-{#snippet tool(item: Item & { kind: "tool" })}
-  <details class="tool" class:error={item.error}>
-    <summary><span class="name">{item.name}</span> <span class="detail">{item.detail}</span></summary>
-    {#if item.output}<pre>{cut(item.output)}</pre>{/if}
-  </details>
+{#snippet asking()}
+  <div class="asking">
+    <div class="head"><span class="dot-warn"></span>{names[kind] ?? label(agent)} is asking</div>
+    <pre>{question}</pre>
+    <div class="keys">
+      {#each answerKeys as k (k.key)}
+        <button onclick={() => press(k.key)}>{k.label}</button>
+      {/each}
+    </div>
+  </div>
 {/snippet}
 
 <div class="session">
   <div class="scroll" bind:this={scroller}>
     {#if terminal}
       <pre class="screen">{screen}</pre>
+      {#if question}{@render asking()}{/if}
     {:else}
-      {#if items.length > shown || clipped}
-        <div class="earlier">
-          {#if items.length > shown}
-            <button class="plain" onclick={() => (shown += page)}>Show earlier</button>
-          {:else}
-            <span>Earlier messages are in the session file.</span>
-          {/if}
-        </div>
+      {#if turns.length > shown}
+        <div class="marker"><button class="earlier" onclick={() => (shown += page)}>Show earlier</button></div>
+      {:else if clipped}
+        <div class="marker">Earlier turns are further back in the session file</div>
       {/if}
-      {#if items.length === 0}
-        <p class="note">Nothing said yet. Write below to start.</p>
+      {#if !turns.length && !pending.length && !question}
+        <p class="empty">Nothing said yet. Write below to start.</p>
       {/if}
-      {#each visible as block, i (i)}
-        {#if block.kind === "steps"}
-          <details class="steps">
-            <summary>{block.tools.length} steps <span class="detail">· {[...new Set(block.tools.map(t => t.name))].join(", ")}</span>
-              {#if block.tools.some(t => t.error)}<span class="failed">· some failed</span>{/if}</summary>
-            {#each block.tools as item, j (j)}
-              {@render tool(item)}
-            {/each}
-          </details>
-        {:else}
-        {@const item = block.item}
-        {#if item.kind === "user"}
-          <div class="user"><div class="bubble">{item.text}</div></div>
-        {:else if item.kind === "assistant"}
-          <div class="assistant md">{@html markdown(item.text)}</div>
-        {:else if item.kind === "tool"}
-          {@render tool(item)}
-        {:else}
-          <div class="noteline">{item.text}</div>
-        {/if}
-        {/if}
-      {/each}
-      {#if status === "working" || (status !== "blocked" && busy(items))}
-        <div class="working"><span class="dot working"></span> {label(agent)} is working…</div>
-      {/if}
+      <Conversation turns={visible} name={names[kind] ?? kind} {working} asking={question ? asking : undefined} {pending} />
     {/if}
   </div>
-
-  {#if question}
-    <div class="question">
-      <div class="head">Waiting on you</div>
-      <pre>{question}</pre>
-      <div class="keys">
-        {#each answerKeys as k (k.key)}
-          <button onclick={() => press(k.key)}>{k.label}</button>
-        {/each}
-      </div>
-    </div>
-  {/if}
 
   {#if error}<p class="note error">{error}</p>{/if}
 

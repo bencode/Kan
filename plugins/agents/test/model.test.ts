@@ -72,3 +72,12 @@ test("the session list filters by name, kind and folder", () => {
   assert.ok(matches(a, "pi brain2"));
   assert.ok(!matches(a, "codex"));
 });
+
+import { duration } from "../src/time.ts";
+
+test("durations in the largest units that say them", () => {
+  assert.equal(duration(6_200), "6s");
+  assert.equal(duration(80_000), "1m 20s");
+  assert.equal(duration(120_000), "2m");
+  assert.equal(duration(7_500_000), "2h 5m");
+});
