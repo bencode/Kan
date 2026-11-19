@@ -3,29 +3,33 @@
 // read in chat/ (from Isbell's web app).
 import type { Agent } from "./herdr.ts";
 
-/** The agent's session file, when Kan knows where its kind keeps them. */
-export function sessionFile(agent: Agent): string | null {
+/** Where the agent's session file may be, most likely first, when Kan
+ * knows where its kind keeps them. `claudeDirs`: Claude Code's other config
+ * folders (CLAUDE_CONFIG_DIR), from the plugin's settings. */
+export function sessionFiles(agent: Agent, claudeDirs: string[] = []): string[] {
   const session = agent.agent_session;
-  if (!session?.value) return null;
-  if (session.kind === "path") return session.value;
+  if (!session?.value) return [];
+  if (session.kind === "path") return [session.value];
   const home = homeOf(agent);
-  if (!home) return null;
+  if (!home) return [];
+  const expand = (path: string) => (path === "~" || path.startsWith("~/") ? home + path.slice(1) : path);
   if (agent.agent === "claude" && agent.cwd) {
-    // ~/.claude/projects/<cwd with every other character as ->/<id>.jsonl
-    return `${home}/.claude/projects/${agent.cwd.replace(/[^A-Za-z0-9]/g, "-")}/${session.value}.jsonl`;
+    // <config>/projects/<cwd with every other character as ->/<id>.jsonl
+    const project = agent.cwd.replace(/[^A-Za-z0-9]/g, "-");
+    return ["~/.claude", ...claudeDirs].map(dir => `${expand(dir).replace(/\/+$/, "")}/projects/${project}/${session.value}.jsonl`);
   }
   if (agent.agent === "codex") {
     // ~/.codex/sessions/YYYY/MM/DD/rollout-<local start time>-<id>.jsonl; a
     // Codex id is a UUIDv7, whose first 48 bits are when it started.
     const ms = parseInt(session.value.replace(/-/g, "").slice(0, 12), 16);
-    if (!Number.isFinite(ms)) return null;
+    if (!Number.isFinite(ms)) return [];
     const t = new Date(ms);
     const two = (n: number) => String(n).padStart(2, "0");
     const day = `${t.getFullYear()}/${two(t.getMonth() + 1)}/${two(t.getDate())}`;
     const time = `${t.getFullYear()}-${two(t.getMonth() + 1)}-${two(t.getDate())}T${two(t.getHours())}-${two(t.getMinutes())}-${two(t.getSeconds())}`;
-    return `${home}/.codex/sessions/${day}/rollout-${time}-${session.value}.jsonl`;
+    return [`${home}/.codex/sessions/${day}/rollout-${time}-${session.value}.jsonl`];
   }
-  return null;
+  return [];
 }
 
 /** The home folder, from where the agent works (macOS: /Users/<name>). */

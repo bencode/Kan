@@ -8,10 +8,11 @@
   import { entriesOf, readsRecord, turnsOf } from "./chat/turns.ts";
   import type { ChatTurn } from "./chat/types.ts";
   import Conversation, { type Pending } from "./Conversation.svelte";
-  import { follow } from "./follow";
+  import { follow, type Follower } from "./follow";
   import { HerdrError, type Agent, type Herdr } from "./herdr";
   import { answerKeys, label, target, tidy } from "./model";
-  import { sessionFile } from "./session-file";
+  import { kan } from "./client";
+  import { sessionFiles } from "./session-file";
 
   let { agent, api }: { agent: Agent; api: Herdr } = $props();
 
@@ -25,8 +26,9 @@
   const first = untrack(() => agent);
   const name = target(first);
   const kind = first.agent;
-  const file = readsRecord(kind) ? sessionFile(first) : null;
-  const follower = file ? follow(file) : null;
+  /** Follows the session file once the plugin's settings are read (they may
+   * name Claude Code's other config folders); null when there is none to read. */
+  let follower: Follower | null | undefined;
   /** The record's lines read so far, parsed. */
   const records: unknown[] = [];
 
@@ -34,7 +36,7 @@
   let shown = $state(page);
   let clipped = $state(false);
   /** No session file to read: the terminal instead. */
-  let terminal = $state(!follower);
+  let terminal = $state(!readsRecord(kind));
   let screen = $state("");
   let question = $state("");
   let pending = $state<Pending[]>([]);
@@ -57,8 +59,25 @@
     return !!turn.you && turn.took === undefined && !turn.items.some(i => i.kind === "text");
   }
 
-  async function read() {
+  /** A read under way: reads do not overlap, or two would take the same
+   * part of the file and the record would hold its lines twice. */
+  let reading: Promise<void> | null = null;
+
+  function read(): Promise<void> {
+    reading ??= readOnce().finally(() => (reading = null));
+    return reading;
+  }
+
+  async function readOnce() {
     try {
+      if (follower === undefined) {
+        const settings = (await kan.app.config().catch(() => null)) as
+          { values?: { plugins?: { settings?: { agents?: { claude_dirs?: unknown } } } } } | null;
+        const dirs = settings?.values?.plugins?.settings?.agents?.claude_dirs;
+        const files = readsRecord(kind) ? sessionFiles(first, Array.isArray(dirs) ? dirs.filter(d => typeof d === "string") : []) : [];
+        follower = files.length ? follow(files) : null;
+        terminal = !follower;
+      }
       if (follower) {
         // Until the file is there (an agent may write it only once it is
         // asked something), the terminal; then the chat.

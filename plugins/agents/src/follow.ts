@@ -11,19 +11,30 @@ export type Follower = {
   readonly clipped: boolean;
 };
 
-export function follow(path: string): Follower {
-  const url = `./_kan/fetch?url=${encodeURIComponent("file://" + path)}`;
+/** `paths`: where the file may be; the first that is there is followed. */
+export function follow(paths: string[]): Follower {
+  const urlOf = (path: string) => `./_kan/fetch?url=${encodeURIComponent("file://" + path)}`;
+  let path = paths[0];
+  let url = urlOf(path);
   let offset = -1;
   let rest = "";
   let clipped = false;
   const decoder = new TextDecoder();
 
+  /** The size of the first of `paths` that is there, which is then the one
+   * followed; null while none is. */
   async function size(): Promise<number | null> {
-    // A range past any end answers 416 with "bytes */<size>".
-    const response = await fetch(url, { headers: { Range: `bytes=${Number.MAX_SAFE_INTEGER}-` } });
-    if (response.status === 404) return null;
-    const total = response.headers.get("Content-Range")?.match(/\/(\d+)$/)?.[1];
-    return total === undefined ? null : Number(total);
+    for (const candidate of paths) {
+      // A range past any end answers 416 with "bytes */<size>".
+      const response = await fetch(urlOf(candidate), { headers: { Range: `bytes=${Number.MAX_SAFE_INTEGER}-` } });
+      if (response.status === 404) continue;
+      const total = response.headers.get("Content-Range")?.match(/\/(\d+)$/)?.[1];
+      if (total === undefined) continue;
+      path = candidate;
+      url = urlOf(candidate);
+      return Number(total);
+    }
+    return null;
   }
 
   return {
