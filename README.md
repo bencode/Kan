@@ -162,4 +162,4 @@ Nothing watches the folder or the settings: after changing a plugin, reload its 
 
 ## License
 
-To be decided.
+[MIT](LICENSE)
