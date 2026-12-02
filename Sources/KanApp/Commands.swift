@@ -470,6 +470,9 @@ final class Commands {
       call.reply(.success(["closed": group.id]))
     }
 
+    // download
+    on("download.list") { call in call.reply(.success(windows.downloads.entries.map(\.json))) }
+
     // history
     on("history.search") { [unowned self] call in
       let history = try self.history()

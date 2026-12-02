@@ -808,6 +808,12 @@
     "title": "Close Group"
   },
   {
+    "name": "download.list",
+    "params": [],
+    "summary": "this run's downloads, newest first: id, url, path (the file), name, state (downloading | done | canceled | failed), received and total bytes, tab (whose page started it), started and ended (epoch ms)",
+    "title": "Downloads"
+  },
+  {
     "name": "history.search",
     "params": [
       {

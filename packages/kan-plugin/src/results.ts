@@ -1,5 +1,5 @@
 import type {
-  AppInfo, AppStatus, Graph, Group, PageText, PanelState, PanelToggled, PluginInfo, Resource, Statement, Tab, TimeReport, Visit,
+  AppInfo, AppStatus, Download, Graph, Group, PageText, PanelState, PanelToggled, PluginInfo, Resource, Statement, Tab, TimeReport, Visit,
   BrowserWindow,
 } from "./types.js";
 
@@ -13,6 +13,7 @@ export type Results = {
   "tab.show": Tab;
   "group.list": Group[];
   "page.text": PageText;
+  "download.list": Download[];
   "history.search": Visit[];
   "history.graph": Graph;
   "history.time": TimeReport;

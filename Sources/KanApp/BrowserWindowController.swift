@@ -135,6 +135,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
                                             target: self, action: #selector(panelClicked))
   private let address = AddressBar()
   private let zoomBubble = ZoomBubble()
+  private let downloadBubble = DownloadBubble()
   private let groupEditor = GroupEditorBubble()
   private let tabSearch = TabSearchPanel()
   /// Chrome's vertical tabs (View > Show Tabs Vertically).
@@ -525,10 +526,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     }
   }
 
-  func close(tab: Tab) {
+  /// `remember: false` keeps it out of Reopen Closed Tab.
+  func close(tab: Tab, remember: Bool = true) {
     guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
     let views = [tab.devtools?.view, tab.browser.view].compactMap { $0 }
-    if tab.browser.url != "about:blank" { windows.closed.append(tab.browser.url) }
+    if remember, tab.browser.url != "about:blank" { windows.closed.append(tab.browser.url) }
     tab.devtools?.close()
     tab.devtools = nil
     tab.browser.close()
@@ -922,7 +924,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   }
 
   func closeGroup(_ group: TabGroup) {
-    tabs(in: group).forEach(close(tab:))
+    tabs(in: group).forEach { close(tab: $0) }
   }
 
   /// Chrome's editor for a group, under its chip. A new group from the tab
@@ -1227,6 +1229,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     zoomBubble.show(percent: browser.zoomPercent, canZoomIn: browser.canZoom(.in),
                     canZoomOut: browser.canZoom(.out), relativeTo: address.zoomIcon, autoClose: autoClose)
   }
+
+  /// A download started from this window: the bubble shows it.
+  func showDownload(_ entry: Downloads.Entry) {
+    downloadBubble.show(entry, relativeTo: panelButton)
+  }
+
+  func updateDownload(_ entry: Downloads.Entry) { downloadBubble.update(entry) }
 
   /// Web pages and files have source to show; blank and view-source tabs do not.
   static func canViewSource(_ tab: Tab) -> Bool { History.isRecorded(tab.browser.url) }

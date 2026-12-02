@@ -63,6 +63,19 @@
 - (void)faviconDownloaded:(nullable NSImage *)image fromURL:(NSString *)url;
 @end
 
+@interface KanDownload ()
+@property(nonatomic, readwrite) uint32_t identifier;
+@property(nonatomic, readwrite, copy) NSString *url;
+@property(nonatomic, readwrite, copy) NSString *suggestedName;
+@property(nonatomic, readwrite, copy) NSString *path;
+@property(nonatomic, readwrite) KanDownloadState state;
+@property(nonatomic, readwrite) int64_t receivedBytes;
+@property(nonatomic, readwrite) int64_t totalBytes;
+@end
+
+@implementation KanDownload
+@end
+
 namespace {
 
 CefScopedLibraryLoader *g_loader = nullptr;
@@ -86,6 +99,7 @@ NSString *ErrorJSON(NSString *message) {
 using kan::IsPluginURL;
 
 KanPluginResolver g_pluginResolver = nil;
+__weak id<KanDownloadDelegate> g_downloadDelegate = nil;
 
 /// "kan://<plugin>" for a plugin URL, "" otherwise.
 std::string PluginOrigin(const std::string &url) {
@@ -226,6 +240,21 @@ class KanPluginCallHandler : public CefMessageRouterBrowserSide::Handler {
   std::map<int64_t, CefRefPtr<Callback>> subscribers_;
 };
 
+KanDownload *Snapshot(CefRefPtr<CefDownloadItem> item, const CefString &suggested_name) {
+  KanDownload *download = [[KanDownload alloc] init];
+  download.identifier = item->GetId();
+  download.url = ToNS(item->GetURL());
+  download.suggestedName = ToNS(suggested_name.empty() ? item->GetSuggestedFileName() : suggested_name);
+  download.path = ToNS(item->GetFullPath());
+  download.state = item->IsComplete()      ? KanDownloadStateComplete
+                   : item->IsCanceled()    ? KanDownloadStateCanceled
+                   : item->IsInterrupted() ? KanDownloadStateInterrupted
+                                           : KanDownloadStateInProgress;
+  download.receivedBytes = item->GetReceivedBytes();
+  download.totalBytes = item->GetTotalBytes() > 0 ? item->GetTotalBytes() : -1;
+  return download;
+}
+
 NSString *TerminationReason(cef_termination_status_t status) {
   switch (status) {
     case TS_PROCESS_CRASHED: return @"crashed";
@@ -271,7 +300,8 @@ class KanClient : public CefClient,
                   public CefLifeSpanHandler,
                   public CefDisplayHandler,
                   public CefLoadHandler,
-                  public CefRequestHandler {
+                  public CefRequestHandler,
+                  public CefDownloadHandler {
  public:
   explicit KanClient(KanBrowser *owner)
       : owner_(owner), router_(CefMessageRouterBrowserSide::Create(kan::PluginRouterConfig())), calls_(owner) {
@@ -283,6 +313,7 @@ class KanClient : public CefClient,
   CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
   CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+  CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
 
   // kan.call from plugin pages (the message router's renderer side is in
   // KanHelper).
@@ -316,6 +347,24 @@ class KanClient : public CefClient,
   }
 
   void SendPluginEvent(const std::string &json) { calls_.Send(json); }
+
+  // Downloads: Kan decides where each goes (KanDownloadDelegate). Without a
+  // path the callback is dropped unrun, which cancels the download.
+  bool OnBeforeDownload(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDownloadItem> download_item,
+                        const CefString &suggested_name,
+                        CefRefPtr<CefBeforeDownloadCallback> callback) override {
+    KanBrowser *owner = owner_;
+    id<KanDownloadDelegate> delegate = g_downloadDelegate;
+    if (!owner || !delegate) return false;
+    NSString *path = [delegate browser:owner pathForDownload:Snapshot(download_item, suggested_name)];
+    if (path) callback->Continue(path.UTF8String, false);
+    return true;
+  }
+  void OnDownloadUpdated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDownloadItem> download_item,
+                         CefRefPtr<CefDownloadItemCallback> callback) override {
+    KanBrowser *owner = owner_;
+    if (owner) [g_downloadDelegate browser:owner downloadDidUpdate:Snapshot(download_item, CefString())];
+  }
 
   // Renderer process lifecycle. Chromium already isolates tabs in separate
   // processes; deciding what the user and agents see afterwards is up to Kan.
@@ -478,6 +527,10 @@ class KanFaviconCallback : public CefDownloadImageCallback {
 
 + (void)setPluginResolver:(KanPluginResolver)resolver {
   g_pluginResolver = [resolver copy];
+}
+
++ (void)setDownloadDelegate:(id<KanDownloadDelegate>)delegate {
+  g_downloadDelegate = delegate;
 }
 
 + (BOOL)startWithRemoteDebuggingPort:(int)port cachePath:(NSString *)cachePath {
