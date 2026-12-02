@@ -79,6 +79,7 @@ public enum CommandTable {
     ("devtools", "Chrome DevTools for a tab"),
     ("group", "tab groups, as in Chrome: name, color, collapse"),
     ("history", "visited pages, recorded in kan.db"),
+    ("download", "files pages downloaded, saved to the Downloads folder"),
     ("statement", "what people and agents say about pages, in kan.db; the body is the writer's"),
     ("omnibox", "the address bar's suggestions"),
     ("window", "browser windows: list, new, close, show"),
@@ -203,6 +204,10 @@ public enum CommandTable {
     CommandSpec("group.close", "Close Group", "close a group and all its tabs",
                 [.positional("group", "group id", kind: .int)], interactive: false),
 
+    CommandSpec("download.list", "Downloads",
+                "this run's downloads, newest first: id, url, path (the file), name, state "
+                  + "(downloading | done | canceled | failed), received and total bytes, tab (whose page started it), "
+                  + "started and ended (epoch ms)", interactive: false),
     CommandSpec("history.search", "Search History", "visits, newest first",
                 [.positional("query", "words in the title or address (any language)", required: false),
                  .option("url", "only visits to this page"),

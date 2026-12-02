@@ -16,6 +16,8 @@ final class Windows {
   var configure: (BrowserWindowController) -> Void = { _ in }
   /// Closed tabs' addresses, for Reopen Closed Tab in any window.
   var closed: [String] = []
+  /// This run's downloads, from every window.
+  lazy var downloads = Downloads(windows: self)
 
   /// A new window with no tabs, after the others in `all`.
   func make(frame: NSRect? = nil) -> BrowserWindowController {

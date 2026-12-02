@@ -13,6 +13,7 @@ tab       list open show close reopen next previous select move search discard
 page      goto back forward reload stop zoom text eval shot wait kill source
 group     list create add remove move rename color collapse expand ungroup close
 history   search graph time resources delete stats import
+download  list
 devtools  open close toggle inspect console
 omnibox   suggest
 window    list new close show shot address tabs-vertical tabs-collapse
@@ -28,6 +29,7 @@ cdp       call
 - Open local files by path (`kan open report.html`). After editing a file the user has open, `kan page reload --tab N`. Keep files worth keeping in the `library` folder from `kan app info`.
 - Open tabs you only read with `--background`; the visible tab belongs to the user, except to work in a page with agent-browser (next).
 - To click, type or fill in a page, use agent-browser attached to Kan over CDP: `agent-browser --cdp <cdpPort from kan app info> …`. Work in a tab its window shows: in a background tab its clicks report success but never reach http(s) pages. `kan open <url>` (or `kan tab show N`), then in `agent-browser --cdp <port> tab list` take the last tab with that url (newest), select it with `tab tN`, and work there (`snapshot -i`, `click @eN`, `fill @eN …`). Its input does not move the user's mouse or take their keyboard, but they see the page change. Always select your tab first: agent-browser's list also holds Kan's hidden plugin pages, and the one it calls current may be one. Its `close` only disconnects; Kan keeps running.
+- Downloads save to the Downloads folder without asking. After clicking a download, `kan download list` gives each file's `path` and `state` (`downloading`, `done`, `canceled`, `failed`), newest first: read the file once it is `done`.
 - Statements are what you say about a page, kept in Kan: `kan statement add <kind> '<json body>' --tab N`. Kan records who and when; the kind's plugin decides what the body means. List them with `kan statement list --tab N [--kind K]`; change or remove your own with `update` / `delete`.
 - When Kan seems slow or heavy, `kan app status` lists its processes with memory and CPU time, and which tabs each renderer runs.
 - Plugins add abilities beyond these commands (marking up a page, reading a PDF, …): `kan app plugins` lists them, each with a description and whether it is `enabled`; before using one that has a `skill`, run `kan plugin skill <id>` and follow it.

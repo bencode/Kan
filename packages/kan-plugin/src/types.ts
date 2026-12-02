@@ -83,6 +83,23 @@ export type Resource = ResourceRef & {
 };
 
 /** A visit in history.search. */
+export type Download = {
+  id: number;
+  url: string;
+  /** The file, in the Downloads folder. */
+  path: string;
+  name: string;
+  state: "downloading" | "done" | "canceled" | "failed";
+  received: number;
+  /** Missing when the server does not say. */
+  total?: number;
+  /** The tab whose page started it. */
+  tab?: number;
+  /** Epoch ms. */
+  started: number;
+  ended?: number;
+};
+
 export type Visit = {
   id: number;
   url: string;

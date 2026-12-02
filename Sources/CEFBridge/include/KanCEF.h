@@ -64,9 +64,44 @@ typedef NS_ENUM(NSInteger, KanPageState) {
 /// a message saying why there is none (found NO). Called on CEF's IO thread.
 typedef NSString *_Nonnull (^KanPluginResolver)(NSString *plugin, NSString *path, BOOL *found);
 
+typedef NS_ENUM(NSInteger, KanDownloadState) {
+  KanDownloadStateInProgress,
+  KanDownloadStateComplete,
+  KanDownloadStateCanceled,
+  /// Stopped by an error (network, disk); CEF does not resume it.
+  KanDownloadStateInterrupted,
+};
+
+/// A download as CEF last reported it: a snapshot, made anew for every report.
+@interface KanDownload : NSObject
+/// CEF's download id, the same in every report of one download.
+@property(nonatomic, readonly) uint32_t identifier;
+@property(nonatomic, readonly, copy) NSString *url;
+/// The name the server or page suggests (Content-Disposition, a[download]).
+@property(nonatomic, readonly, copy) NSString *suggestedName;
+/// Where it is saved; empty until a path was chosen.
+@property(nonatomic, readonly, copy) NSString *path;
+@property(nonatomic, readonly) KanDownloadState state;
+@property(nonatomic, readonly) int64_t receivedBytes;
+/// -1 when the server does not say.
+@property(nonatomic, readonly) int64_t totalBytes;
+@end
+
+/// Where downloads go and what becomes of them, for every browser. Called on
+/// the main thread.
+@protocol KanDownloadDelegate <NSObject>
+/// A download from `browser`'s page is about to start: the file to save it
+/// to, or nil to cancel it.
+- (nullable NSString *)browser:(KanBrowser *)browser pathForDownload:(KanDownload *)download;
+/// Its progress or state changed.
+- (void)browser:(KanBrowser *)browser downloadDidUpdate:(KanDownload *)download;
+@end
+
 @interface KanCEF : NSObject
 /// Set before start: serves kan:// URLs (Kan plugins).
 + (void)setPluginResolver:(KanPluginResolver)resolver;
+/// Without one, CEF (Alloy) cancels every download.
++ (void)setDownloadDelegate:(nullable id<KanDownloadDelegate>)delegate;
 + (BOOL)startWithRemoteDebuggingPort:(int)port cachePath:(NSString *)cachePath;
 /// Number of CEF browsers that exist (created and not yet closed).
 + (NSInteger)liveBrowserCount;

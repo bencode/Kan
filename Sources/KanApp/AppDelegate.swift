@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
     } catch {
       NSLog("[kan] history unavailable: \(error)")
     }
+    KanCEF.setDownloadDelegate(windows.downloads)
     commands = Commands(windows: windows, config: config)
     menuTarget = CommandMenuTarget(commands: commands)
     // A window's buttons and plugin pages act on that window.
