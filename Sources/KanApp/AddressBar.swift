@@ -115,7 +115,8 @@ final class AddressBar: FillView, NSTextFieldDelegate {
     if let fragment = components.percentEncodedFragment { rest += "#" + fragment }
     if rest == "/" { rest = "" }
     let text = NSMutableAttributedString(
-      string: host, attributes: [.foregroundColor: NSColor.labelColor, .font: field.font!])
+      string: components.port.map { "\(host):\($0)" } ?? host,
+      attributes: [.foregroundColor: NSColor.labelColor, .font: field.font!])
     text.append(NSAttributedString(
       string: rest, attributes: [.foregroundColor: NSColor.tertiaryLabelColor, .font: field.font!]))
     field.attributedStringValue = text
