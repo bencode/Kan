@@ -50,10 +50,11 @@ test("the line the steps fold to", () => {
 });
 
 test("a turn goes on until it says something, ends or is cut short", () => {
-  const turn = (items: ChatItem[], took?: number): ChatTurn => ({ id: "u", at: 0, you: { text: "do it", images: [], data: [] }, items, took });
+  const turn = (items: ChatItem[], took?: number, asked = "do it"): ChatTurn => ({ id: "u", at: 0, you: { text: asked, images: [], data: [] }, items, took });
   assert.equal(unfinished(turn([])), true);
   assert.equal(unfinished(turn([text("On it."), tool("a", { done: false })])), true);
   assert.equal(unfinished(turn([tool("a"), text("Done.")])), false);
   assert.equal(unfinished(turn([tool("a")], 5000)), false);
+  assert.equal(unfinished(turn([], undefined, "/model opus")), false);
   assert.equal(unfinished(turn([tool("a"), { kind: "note", note: "interrupted" }])), false);
 });

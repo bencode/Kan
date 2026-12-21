@@ -30,6 +30,8 @@ export type ChatTurn = {
   you?: Asked
   at: number
   took?: number
+  /** When it was over: later than `at` and `took` say, if the agent took it up again. */
+  ended?: number
   model?: string
   items: ChatItem[]
 }
@@ -39,5 +41,5 @@ export type Entry =
   | { kind: 'you'; id: string; at: number; you: Asked }
   | { kind: 'item'; at: number; item: ChatItem }
   | { kind: 'result'; id: string; output: string; error: boolean }
-  | { kind: 'end'; took?: number }
+  | { kind: 'end'; took?: number; at?: number }
   | { kind: 'model'; model: string }

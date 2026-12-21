@@ -70,9 +70,10 @@
   $effect(() => {
     onprogress({
       stage,
-      // What was just sent begins a turn before the record has it.
-      since: pending.find(p => !p.queued)?.at ?? (last?.at || undefined),
-      over: last?.at && last.took !== undefined ? last.at + last.took : undefined,
+      // What was just sent begins a turn before the record has it; one taken
+      // up again after its end does not say when.
+      since: pending.find(p => !p.queued)?.at ?? (last?.took === undefined ? last?.at || undefined : undefined),
+      over: last?.ended,
       stopped: interrupted(last),
     });
   });

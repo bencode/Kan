@@ -13,15 +13,19 @@ export type Stage = "working" | "asking" | "done";
  * or when it was over, if the record says, and whether it was cut short. */
 export type Progress = { stage: Stage; since?: number; over?: number; stopped?: boolean };
 
-export const interrupted = (turn: ChatTurn | undefined) =>
-  !!turn?.items.some(item => item.kind === "note" && item.note === "interrupted");
+export function interrupted(turn: ChatTurn | undefined): boolean {
+  const last = turn?.items.at(-1);
+  return last?.kind === "note" && last.note === "interrupted";
+}
 
 /** herdr does not always see an agent working (pi's), so its record says so
- * too: a call still running, or a question with no end and nothing said. */
+ * too: a call still running, or a question with no end and nothing said. A
+ * command (/model) may never be answered: only herdr tells. */
 export function unfinished(turn: ChatTurn | undefined): boolean {
   const last = turn?.items.at(-1);
   if (!turn || (last && wentWrong(last))) return false;
   if (last?.kind === "tool") return !last.done;
+  if (!last && turn.you?.text.startsWith("/")) return false;
   return !!turn.you && turn.took === undefined && !turn.items.some(item => item.kind === "text");
 }
 

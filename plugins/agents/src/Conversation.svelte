@@ -100,7 +100,7 @@
       {:else if said(answer)}
         <div class="foot">
           <button onclick={() => copy(turn.id, answer)}>{copied === turn.id ? "Copied" : "Copy"}</button>
-          {#if turn.at && turn.took !== undefined}<span>{clock(turn.at + turn.took)}</span>{/if}
+          {#if turn.ended}<span>{clock(turn.ended)}</span>{/if}
         </div>
       {/if}
     </section>

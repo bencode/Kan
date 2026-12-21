@@ -66,7 +66,7 @@ export function claudeEntries(lines: unknown[]): Entry[] {
     if (at) before = at
     if (line.type === 'system') {
       if (line.subtype === 'turn_duration' && typeof line.durationMs === 'number')
-        return [{ kind: 'end', took: line.durationMs }]
+        return [{ kind: 'end', took: line.durationMs, at }]
       if (line.subtype === 'compact_boundary')
         return [{ kind: 'item', at, item: { kind: 'note', note: 'compacted' } }]
       return []

@@ -78,7 +78,7 @@ test("Claude Code's turns: the user's words, thinking, replies and tools with th
       timestamp: at(12),
       message: { content: [{ type: 'text', text: '<task-notification>done</task-notification>' }] },
     },
-    { type: 'system', subtype: 'turn_duration', durationMs: 11_000 },
+    { type: 'system', subtype: 'turn_duration', durationMs: 11_000, timestamp: at(14) },
     {
       type: 'user',
       uuid: 'u2',
@@ -101,6 +101,7 @@ test("Claude Code's turns: the user's words, thinking, replies and tools with th
     you: { text: 'why does the outline not jump?' },
     model: 'claude-opus-5-5',
     took: 11_000,
+    ended: Date.parse(at(14)),
   })
   expect(first?.items).toEqual([
     { kind: 'thinking', text: 'slugs differ', ms: 6000 },
