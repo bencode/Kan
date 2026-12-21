@@ -20,6 +20,8 @@
   },
   "dependencies": {
     "@kan/plugin": "file:../../packages/kan-plugin",
-    "marked": "^17.0.6"
+    "highlight.js": "^11.13.0",
+    "marked": "^17.0.6",
+    "temml": "^0.14.1"
   }
 }

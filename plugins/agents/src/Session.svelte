@@ -5,6 +5,7 @@
   // While it waits on the person, the question as the terminal shows it and
   // keys to answer; then a box that types into it.
   import { tick, untrack } from "svelte";
+  import { modelName } from "./chat/tools.ts";
   import { entriesOf, readsRecord, turnsOf } from "./chat/turns.ts";
   import type { ChatTurn } from "./chat/types.ts";
   import Conversation, { type Pending } from "./Conversation.svelte";
@@ -13,6 +14,7 @@
   import { answerKeys, label, target, tidy } from "./model";
   import { kan } from "./client";
   import { sessionFiles } from "./session-file";
+  import type { Stage } from "./steps";
 
   let { agent, api }: { agent: Agent; api: Herdr } = $props();
 
@@ -45,13 +47,19 @@
   let error = $state("");
   let sending = $state(false);
   let scroller: HTMLElement | undefined = $state();
+  let column: HTMLElement | undefined = $state();
+  /** The end is out of sight. */
+  let away = $state(false);
   let input: HTMLTextAreaElement | undefined = $state();
 
   const status = $derived(agent.agent_status);
   const visible = $derived(turns.slice(Math.max(0, turns.length - shown)));
+  const model = $derived(turns.at(-1)?.model);
   /** herdr does not always see an agent working (pi's), so the record says
    * so too: the last turn has its question and no end, or a call running. */
   const working = $derived(status === "working" || (status !== "blocked" && unfinished(turns.at(-1))));
+
+  const stage = $derived<Stage>(status === "blocked" ? "asking" : working ? "working" : "done");
 
   function unfinished(turn: ChatTurn | undefined): boolean {
     if (!turn) return false;
@@ -103,17 +111,14 @@
           }
           clipped = follower.clipped;
           const next = turnsOf(entriesOf(kind, records));
-          await show(() => {
-            turns = next;
-            // What was sent is shown until the record has it.
-            const asked = new Set(next.slice(-5).map(t => t.you?.text.trim()));
-            pending = pending.filter(p => !asked.has(p.text.trim()));
-          });
+          turns = next;
+          // What was sent is shown until the record has it.
+          const asked = new Set(next.slice(-5).map(t => t.you?.text.trim()));
+          pending = pending.filter(p => !asked.has(p.text.trim()));
         }
       }
       if (terminal) {
-        const next = tidy(await api.read(name));
-        if (next !== screen) await show(() => (screen = next));
+        screen = tidy(await api.read(name));
       }
       // The question on screen, while the agent waits on the person.
       question = agent.agent_status === "blocked" ? lastLines(tidy(await api.screen(name)), 24) : "";
@@ -123,13 +128,36 @@
     }
   }
 
-  /** Change what is shown, staying at the bottom if the person was there. */
-  async function show(change: () => void) {
-    const pinned = !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
-    change();
-    await tick();
-    if (pinned && scroller) scroller.scrollTop = scroller.scrollHeight;
+  const atEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+
+  function toEnd() {
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
   }
+
+  // What comes in keeps the end in sight if it was. Asked before the page
+  // changes, so steps opened by hand do not count as something coming in.
+  $effect.pre(() => {
+    void [turns, pending, screen, question, working];
+    if (scroller && atEnd(scroller)) tick().then(toEnd);
+  });
+
+  $effect(() => {
+    if (!scroller || !column) return;
+    const el = scroller;
+    const look = () => (away = !atEnd(el));
+    // A panel made wider or a longer draft keeps the end in sight too.
+    const sizes = new ResizeObserver(changes => {
+      if (!away && changes.some(change => change.target === el)) toEnd();
+      look();
+    });
+    sizes.observe(el);
+    sizes.observe(column);
+    el.addEventListener("scroll", look, { passive: true });
+    return () => {
+      sizes.disconnect();
+      el.removeEventListener("scroll", look);
+    };
+  });
 
   function lastLines(text: string, n: number): string {
     return text.split("\n").slice(-n).join("\n").replace(/^\n+/, "");
@@ -168,8 +196,9 @@
     try {
       await api.prompt(name, prompt);
       draft = "";
-      if (follower && !terminal) await show(() => (pending = [...pending, { text: prompt, at: Date.now() }]));
-      if (scroller) scroller.scrollTop = scroller.scrollHeight;
+      if (follower && !terminal) pending = [...pending, { text: prompt, at: Date.now() }];
+      await tick();
+      toEnd();
       setTimeout(read, 300);
     } catch (e) {
       error = message(e);
@@ -210,30 +239,35 @@
 
 <div class="session">
   <div class="scroll" bind:this={scroller}>
-    {#if terminal}
-      <pre class="screen">{screen}</pre>
-      {#if question}{@render asking()}{/if}
-    {:else}
-      {#if turns.length > shown}
-        <div class="marker"><button class="earlier" onclick={() => (shown += page)}>Show earlier</button></div>
-      {:else if clipped}
-        <div class="marker">Earlier turns are further back in the session file</div>
+    <div class="column" bind:this={column}>
+      {#if terminal}
+        <pre class="screen">{screen}</pre>
+        {#if question}{@render asking()}{/if}
+      {:else}
+        {#if turns.length > shown}
+          <div class="marker"><button class="earlier" onclick={() => (shown += page)}>Show earlier</button></div>
+        {:else if clipped}
+          <div class="marker">Earlier turns are further back in the session file</div>
+        {/if}
+        {#if !turns.length && !pending.length && !question}
+          <p class="empty">Nothing said yet. Write below to start.</p>
+        {/if}
+        <Conversation turns={visible} {stage} asking={question ? asking : undefined} {pending} />
       {/if}
-      {#if !turns.length && !pending.length && !question}
-        <p class="empty">Nothing said yet. Write below to start.</p>
-      {/if}
-      <Conversation turns={visible} name={names[kind] ?? kind} {working} asking={question ? asking : undefined} {pending} />
-    {/if}
+    </div>
   </div>
 
-  {#if error}<p class="note error">{error}</p>{/if}
-
   <div class="composer">
-    <textarea bind:this={input} bind:value={draft} onkeydown={keydown} rows="2"
-      placeholder={`Message ${label(agent)}`}></textarea>
-    <div class="actions">
-      <span class="hint">↩ send · ⇧↩ new line</span>
-      <button class="send" onclick={send} disabled={sending || !draft.trim()}>Send</button>
+    {#if away}<button class="latest" onclick={toEnd}>Latest ↓</button>{/if}
+    <div class="column">
+      {#if error}<p class="note error">{error}</p>{/if}
+      <textarea bind:this={input} bind:value={draft} onkeydown={keydown} rows="2"
+        placeholder={`Message ${label(agent)}`}></textarea>
+      <div class="actions">
+        {#if model}<span class="model">{modelName(model)}</span>{/if}
+        <span class="hint">↩ send · ⇧↩ new line</span>
+        <button class="send" onclick={send} disabled={sending || !draft.trim()}>Send</button>
+      </div>
     </div>
   </div>
 </div>

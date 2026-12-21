@@ -3,7 +3,7 @@
 Talk to the coding agents herdr runs without leaving the page. Off by default: add `"agents"` to `plugins.enabled` in `config.json`, then press Cmd+Shift+K (View > Agents) or open `kan://agents/`.
 
 - **One session at a time**: the one chosen last while it lives, else the one active most recently. With none, the panel offers to start one.
-- **As a chat**, from the agent's own session file, read as it grows (only its last 768 KB at first): what you said on the right, its answers as Markdown, each tool call on one line (open it for the output), runs of three or more folded into "N steps". Claude Code (`~/.claude/projects/…/<id>.jsonl`), Codex (`~/.codex/sessions/…/rollout-…-<id>.jsonl`, found from the UUIDv7's time) and pi (the path herdr reports); other kinds, or a session whose file is not there yet, show what the terminal shows.
+- **As a chat**, from the agent's own session file, read as it grows (only its last 768 KB at first): what you said on the right, its answers as Markdown, with math and highlighted code. What it did on the way (tool calls, thinking, words in between) shows a line each while it works and folds to "Worked 43s · 3 steps" once done; the files it changed are listed under the answer. Claude Code (`~/.claude/projects/…/<id>.jsonl`), Codex (`~/.codex/sessions/…/rollout-…-<id>.jsonl`, found from the UUIDv7's time) and pi (the path herdr reports); other kinds, or a session whose file is not there yet, show what the terminal shows.
 - **Waiting on you**: the question as the terminal shows it, with keys to answer (Enter, Esc, arrows, digits, y, n).
 - **Writing**: Return sends (`agent.prompt`), Shift+Return is a new line.
 - **Other sessions** are in the switcher (the name at the top): by folder, the ones waiting on you first, filtered as you type. A red count says how many others wait on you. New session, at its top, starts one: an agent of a kind in a folder, in a new herdr workspace.
@@ -22,8 +22,9 @@ It talks to herdr's socket (`~/.config/herdr/herdr.sock`, listed in the manifest
 | `src/chat/` | Session files to turns, per kind: Isbell's model (`web/src/model/chat`), with its tests |
 | `src/session-file.ts` | Where each kind keeps its sessions (tested) |
 | `src/follow.ts` | A file read as it grows, with Range |
-| `src/markdown.ts` | Answers as Markdown, raw HTML escaped, links only to the web |
+| `src/steps.ts` | A turn split into what was done on the way, the answer and the changed files (tested) |
+| `src/markdown.ts`, `src/math.ts` | Answers as Markdown, raw HTML escaped, links only to the web; code by highlight.js, LaTeX to MathML by temml (tested) |
 | `src/model.ts` | Which session, grouping, names, the page line (tested) |
 | `src/App.svelte` | The bar and which view |
-| `src/Session.svelte`, `src/Conversation.svelte`, `src/Items.svelte` | A session as a chat, after Isbell's |
+| `src/Session.svelte`, `src/Conversation.svelte`, `src/Steps.svelte` | A session as a chat |
 | `src/Switcher.svelte`, `src/NewSession.svelte` | The other views |
