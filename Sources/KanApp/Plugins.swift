@@ -281,7 +281,7 @@ enum Plugins {
     }
     var sockets: [String] = []
     if let value = fields["sockets"] {
-      guard let paths = value as? [String], paths.allSatisfy({ $0.hasPrefix("/") || $0.hasPrefix("~/") }) else {
+      guard let paths = value as? [String], paths.allSatisfy({ LocalSocket.expand($0).hasPrefix("/") }) else {
         throw Failure("\(file): \"sockets\" must be paths, absolute or ~/…, like [\"~/.config/herdr/herdr.sock\"]")
       }
       sockets = paths.map(LocalSocket.expand)

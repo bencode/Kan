@@ -50,15 +50,20 @@ enum LocalSocket {
       throw Failure("\(path): \(reason)")
     }
 
+    // Non-blocking from here: send and recv never wait past the deadline.
+    _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
     let deadline = Date().addingTimeInterval(timeout)
     /// Wait until the socket can be read or written, or the deadline passes.
     func wait(_ events: Int16) throws {
-      let left = deadline.timeIntervalSinceNow
-      guard left > 0 else { throw Failure("\(path): no answer within \(Int(timeout * 1000)) ms") }
-      var poller = pollfd(fd: fd, events: events, revents: 0)
-      let ready = poll(&poller, 1, Int32(min(left * 1000, Double(Int32.max))))
-      if ready < 0, errno != EINTR { throw Failure("\(path): \(String(cString: strerror(errno)))") }
-      if ready == 0 { throw Failure("\(path): no answer within \(Int(timeout * 1000)) ms") }
+      while true {
+        let left = deadline.timeIntervalSinceNow
+        guard left > 0 else { throw Failure("\(path): no answer within \(Int(timeout * 1000)) ms") }
+        var poller = pollfd(fd: fd, events: events, revents: 0)
+        let ready = poll(&poller, 1, Int32(min(left * 1000, Double(Int32.max))))
+        if ready > 0 { return }
+        if ready < 0, errno != EINTR { throw Failure("\(path): \(String(cString: strerror(errno)))") }
+        // ready == 0 (the time ran out) or a signal: the deadline decides.
+      }
     }
 
     let message = Array((line + "\n").utf8)

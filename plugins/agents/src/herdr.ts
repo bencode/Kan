@@ -43,9 +43,13 @@ export function herdr(kan: Client) {
       path: SOCKET,
       message: { id, method, params },
       timeout,
-    })) as { result?: T; error?: { code: string; message: string } };
-    if (reply.error) throw new HerdrError(reply.error.code, reply.error.message);
-    return reply.result as T;
+    })) as unknown;
+    if (!reply || typeof reply !== "object") {
+      throw new Error(`herdr's socket answered what is not herdr's: ${String(reply).slice(0, 120)}`);
+    }
+    const { result, error } = reply as { result?: T; error?: { code: string; message: string } };
+    if (error) throw new HerdrError(error.code, error.message);
+    return result as T;
   }
 
   return {
@@ -64,10 +68,10 @@ export function herdr(kan: Client) {
         throw e;
       }
     },
-    /** Type text and Enter into the agent; refused while it is blocked. */
     /** Only what the agent's terminal shows now. */
     screen: async (target: string) =>
       (await request<{ read: { text: string } }>("agent.read", { target, source: "visible" })).read.text,
+    /** Type text and Enter into the agent; refused while it is blocked. */
     prompt: (target: string, text: string) => request("agent.prompt", { target, text }),
     sendKeys: (target: string, keys: string[]) => request("agent.send_keys", { target, keys }),
     /** Show the agent's pane in herdr. */

@@ -68,13 +68,25 @@
     return reading;
   }
 
+  /** The session the follower follows, as herdr names it: an agent started
+   * here has none until it is told, and /clear or /resume starts another. */
+  let followed: string | undefined;
+
   async function readOnce() {
     try {
+      const session = agent.agent_session?.value;
+      if (session !== followed) {
+        followed = session;
+        follower = undefined;
+        records.length = 0;
+        turns = [];
+        clipped = false;
+      }
       if (follower === undefined) {
         const settings = (await kan.app.config().catch(() => null)) as
           { values?: { plugins?: { settings?: { agents?: { claude_dirs?: unknown } } } } } | null;
         const dirs = settings?.values?.plugins?.settings?.agents?.claude_dirs;
-        const files = readsRecord(kind) ? sessionFiles(first, Array.isArray(dirs) ? dirs.filter(d => typeof d === "string") : []) : [];
+        const files = readsRecord(kind) ? sessionFiles(agent, Array.isArray(dirs) ? dirs.filter(d => typeof d === "string") : []) : [];
         follower = files.length ? follow(files) : null;
         terminal = !follower;
       }

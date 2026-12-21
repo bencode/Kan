@@ -36,7 +36,16 @@
     try { localStorage.setItem(remembered, name); } catch { /* not kept */ }
   }
 
-  async function refresh() {
+  /** A read of the list under way: reads do not overlap, so a slow one
+   * cannot answer after a newer one and bring back an older list. */
+  let reading: Promise<void> | null = null;
+
+  function refresh(): Promise<void> {
+    reading ??= refreshOnce().finally(() => (reading = null));
+    return reading;
+  }
+
+  async function refreshOnce() {
     try {
       agents = await api.list();
       error = "";
