@@ -155,13 +155,14 @@ button { font: inherit; color: inherit; cursor: default }
 .md th { font-weight: 600; color: var(--muted) }
 .md hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0 }
 .md .math { display: block; margin: 12px 0 16px; padding: 2px 0; overflow: auto hidden; overflow-wrap: normal }
-.md math { font-size: 1.1em }
+.md math { font-size: 1.1em; max-width: 100%; overflow: auto hidden }
 
 .code { position: relative; margin: 4px 0 14px; border-radius: 8px; background: var(--raised) }
 .code pre { margin: 0; padding: 12px 14px; overflow: auto; font: 12.5px/1.6 var(--mono); overflow-wrap: normal }
 .code code { font: inherit }
 .code > button { position: absolute; top: 6px; right: 6px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 6px;
-  background: var(--bg); font-size: 11.5px; color: var(--muted); opacity: 0 }
+  background: var(--bg); font-size: 11.5px; color: var(--muted); opacity: 0;
+  user-select: none }
 .code:hover > button, .code > button:focus-visible { opacity: 1 }
 .code > button:hover { color: var(--text) }
 .hljs-keyword, .hljs-literal, .hljs-selector-tag, .hljs-meta { color: var(--c-keyword) }

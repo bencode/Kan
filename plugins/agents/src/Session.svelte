@@ -137,7 +137,7 @@
   // What comes in keeps the end in sight if it was. Asked before the page
   // changes, so steps opened by hand do not count as something coming in.
   $effect.pre(() => {
-    void [turns, pending, screen, question, working];
+    void [turns, pending, screen, question, stage];
     if (scroller && atEnd(scroller)) tick().then(toEnd);
   });
 
