@@ -9,7 +9,7 @@ export type Agent = {
   pane_id: string;
   /** Its unique name, if it has one; commands also take the pane id. */
   name?: string;
-  /** The kind: claude, codex, pi, … */
+  /** The kind: claude, codex, pi, …; missing while an agent just started. */
   agent: string;
   agent_status: Status;
   cwd?: string;

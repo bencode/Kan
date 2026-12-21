@@ -25,7 +25,8 @@
   // stay for the agent this one was made for.
   const first = untrack(() => agent);
   const name = target(first);
-  const kind = first.agent;
+  /** Not known at once for an agent started here: herdr tells it later. */
+  const kind = $derived(agent.agent);
   /** Follows the session file once the plugin's settings are read (they may
    * name Claude Code's other config folders); null when there is none to read. */
   let follower: Follower | null | undefined;
@@ -36,7 +37,7 @@
   let shown = $state(page);
   let clipped = $state(false);
   /** No session file to read: the terminal instead. */
-  let terminal = $state(!readsRecord(kind));
+  let terminal = $state(!readsRecord(first.agent));
   let screen = $state("");
   let question = $state("");
   let pending = $state<Pending[]>([]);
@@ -68,15 +69,16 @@
     return reading;
   }
 
-  /** The session the follower follows, as herdr names it: an agent started
-   * here has none until it is told, and /clear or /resume starts another. */
-  let followed: string | undefined;
+  /** What the follower follows, as herdr names it: an agent started here has
+   * no kind or session until herdr knows them, and /clear or /resume starts
+   * another session. */
+  let followed: { kind?: string; session?: string } = {};
 
   async function readOnce() {
     try {
       const session = agent.agent_session?.value;
-      if (session !== followed) {
-        followed = session;
+      if (kind !== followed.kind || session !== followed.session) {
+        followed = { kind, session };
         follower = undefined;
         records.length = 0;
         turns = [];
