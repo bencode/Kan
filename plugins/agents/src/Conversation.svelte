@@ -2,9 +2,7 @@
   // A session's conversation as a chat: what was asked on the right; under it
   // what the agent did, folded to a line once done, its answer, and the files
   // it changed; the day between turns on different days. The last turn shows
-  // the agent at work, or that it asks. What was just sent shows after it
-  // until the record has it.
-  import type { Snippet } from "svelte";
+  // the agent at work. What was just sent shows after it until the record has it.
   import type { Sent } from "./chat/sent.ts";
   import type { ChatItem, ChatTurn } from "./chat/types.ts";
   import { markdown } from "./markdown";
@@ -13,12 +11,10 @@
   import Steps from "./Steps.svelte";
   import { clock, day } from "./time";
 
-  let { turns, stage, asking, pending }: {
+  let { turns, stage, pending }: {
     turns: ChatTurn[];
     /** Where the last turn is. */
     stage: Stage;
-    /** What the agent asks, under its last turn, once it is read. */
-    asking?: Snippet;
     /** What was sent and is not in the record yet. */
     pending: Sent[];
   } = $props();
@@ -41,7 +37,7 @@
   }
 
   function said(answer: ChatItem[]): string {
-    return answer.flatMap(item => (item.kind === "text" ? [item.text] : [])).join("\n\n");
+    return answer.flatMap(item => (item.kind === "text" || item.kind === "plan" ? [item.text] : [])).join("\n\n");
   }
 
   async function copy(id: string, answer: ChatItem[]) {
@@ -82,6 +78,8 @@
       {#each answer as item, n (n)}
         {#if item.kind === "text"}
           <div class="md">{@html markdown(item.text)}</div>
+        {:else if item.kind === "plan"}
+          <div class="plan"><p>Plan</p><div class="md">{@html markdown(item.text)}</div></div>
         {:else if item.kind === "note"}
           <p class="note-line" class:danger={item.note === "failed"}>{notes[item.note]}{item.text ? ` · ${item.text}` : ""}</p>
         {/if}
@@ -93,11 +91,9 @@
           {/each}
         </div>
       {/if}
-      {#if at === "asking"}
-        {@render asking?.()}
-      {:else if at === "working"}
+      {#if at === "working"}
         <p class="working"><span class="pulse"></span>Working</p>
-      {:else if said(answer)}
+      {:else if at === "done" && said(answer)}
         <div class="foot">
           <button onclick={() => copy(turn.id, answer)}>{copied === turn.id ? "Copied" : "Copy"}</button>
           {#if turn.ended}<span>{clock(turn.ended)}</span>{/if}
@@ -105,7 +101,6 @@
       {/if}
     </section>
   {/each}
-  {#if !turns.length && asking}{@render asking()}{/if}
   {#each pending as p (p.at)}
     <section class="turn">
       <div class="you"><div class="bubble">{p.text}</div><span class="stamp shown">{whereIs(p)}</span></div>

@@ -95,6 +95,10 @@ const ITEMS: Readonly<Record<string, (it: Record<string, unknown>, id: string) =
       done: true,
     },
   ],
+  Plan: it => {
+    const plan = text(it.text)
+    return plan.trim() ? [{ kind: 'plan', text: plan }] : []
+  },
   ContextCompaction: () => [{ kind: 'note', note: 'compacted' }],
 }
 

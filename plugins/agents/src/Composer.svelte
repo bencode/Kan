@@ -4,25 +4,28 @@
   import { modelName } from "./chat/tools.ts";
   import type { Stage } from "./steps";
 
-  let { name, model, stage, note, onsend, onstop }: {
+  let { name, model, stage, note, draft = $bindable(), onsend, onstop }: {
     name: string;
     model?: string;
     stage: Stage;
     /** What went wrong, over the box. */
     note: string;
+    draft: string;
     /** Whether it was taken: the words stay if not. */
     onsend: (text: string) => Promise<boolean>;
     onstop: () => Promise<void>;
   } = $props();
 
-  let draft = $state("");
   let sending = $state(false);
   let stopping = $state(false);
   let input: HTMLTextAreaElement | undefined = $state();
 
   const working = $derived(stage === "working");
+  const asking = $derived(stage === "asking");
 
-  $effect(() => { input?.focus(); });
+  // At first, and back from a question, which takes its place; not from what
+  // the person is writing in elsewhere.
+  $effect(() => { if (!asking && document.activeElement === document.body) input?.focus(); });
   $effect(() => { if (!working) stopping = false; });
 
   async function send() {

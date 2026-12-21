@@ -106,6 +106,8 @@ button { font: inherit; color: inherit; cursor: default }
 .turn > .working .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite }
 .note-line { margin: 0; font-size: 12.5px; color: var(--faint) }
 .note-line.danger { color: var(--danger) }
+.plan { padding: 10px 14px 12px; border: 1px solid var(--line); border-radius: 10px }
+.plan > p { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--faint) }
 .files { display: flex; flex-wrap: wrap; gap: 6px }
 .file { padding: 2px 9px; border: 1px solid var(--line); border-radius: 7px; font: 12px/1.6 var(--mono); overflow-wrap: anywhere }
 .add { color: var(--ok) }
@@ -177,13 +179,29 @@ button { font: inherit; color: inherit; cursor: default }
 .hljs-comment, .hljs-quote { color: var(--faint) }
 .hljs-deletion { color: var(--danger) }
 
-/* The agent asks */
-.asking { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid var(--ask-line);
-  border-radius: 8px; background: var(--ask) }
-.asking .head { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600 }
-.dot-warn { width: 7px; height: 7px; border-radius: 50%; background: var(--warn) }
-.asking pre { margin: 0; max-height: 220px; overflow: auto; padding: 8px 10px; border: 1px solid var(--line);
-  border-radius: 5px; background: var(--raised); font: 11.5px/1.45 var(--mono); white-space: pre-wrap; word-break: break-word }
+/* The agent asks, in the composer's place */
+.ask { display: flex; flex-direction: column; gap: 9px; max-height: 62vh; padding: 12px 12px 8px; border: 1px solid var(--ask-line);
+  border-radius: 13px; outline: none; box-shadow: 0 6px 24px color-mix(in srgb, var(--warn) 14%, transparent) }
+.ask h3 { margin: 0 2px; font-size: 14px; font-weight: 650; line-height: 1.45; overflow-wrap: anywhere }
+.ask .body { display: flex; flex-direction: column; gap: 5px; min-height: 0; overflow: auto }
+.ask pre { flex: none; margin: 0 0 4px; max-height: 220px; overflow: auto; padding: 8px 10px; border-radius: 8px;
+  background: var(--raised); font: 11.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere }
+.option { flex: none; display: flex; gap: 10px; width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px;
+  background: none; text-align: left; line-height: 1.45 }
+.option:hover:not(:disabled), .option.on, .option:focus-within, .option:focus-visible { border-color: var(--accent); outline: none }
+.option:hover:not(:disabled), .option.on { background: color-mix(in srgb, var(--accent-soft) 55%, transparent) }
+.option:disabled { opacity: .55 }
+.option kbd { flex: none; width: 20px; height: 20px; border-radius: 5px; background: var(--raised-2); color: var(--muted);
+  font: 600 11.5px/20px var(--mono); text-align: center }
+.option.on kbd { background: var(--accent); color: var(--accent-ink) }
+.option span { min-width: 0; overflow-wrap: anywhere }
+.option small { display: block; font-size: 12.5px; color: var(--faint) }
+.option.own { align-items: center }
+.option input { flex: 1; min-width: 0; padding: 0; border: 0; outline: none; background: none; color: var(--text); font: inherit }
+.option .send { padding: 0 11px; font-size: 12.5px }
+.ask .note { padding: 0 2px; font-size: 12.5px }
+.ask .foot { margin: 0 }
+.ask .foot .send { margin-left: auto; padding: 3px 14px; border-radius: 7px; background: var(--accent); color: var(--accent-ink) }
 .keys { display: flex; flex-wrap: wrap; gap: 5px }
 .keys button { min-width: 30px; padding: 2px 9px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--bg);
   font-size: 12.5px }

@@ -17,6 +17,11 @@ export function expect(actual: unknown) {
   return {
     toBe: (expected: unknown) => assert.equal(actual, expected),
     toEqual: (expected: unknown) => assert.deepEqual(actual, expected),
+    toContain: (part: string) => assert.ok(String(actual).includes(part), `expected ${String(actual)} to contain ${part}`),
+    not: {
+      toBe: (other: unknown) => assert.notEqual(actual, other),
+      toContain: (part: string) => assert.ok(!String(actual).includes(part), `expected ${String(actual)} not to contain ${part}`),
+    },
     toBeUndefined: () => assert.equal(actual, undefined),
     toMatchObject: (expected: unknown) =>
       assert.ok(matches(actual, expected), `expected ${JSON.stringify(actual)} to match ${JSON.stringify(expected)}`),

@@ -310,3 +310,24 @@ test('an edit counts only the lines it changes, not those sent along around them
   expect(edit('a\na', 'a')).toEqual({ add: 0, del: 1 })
   expect(edit('', 'a')).toEqual({ add: 1, del: 0 })
 })
+
+test("Claude Code's plan is what it was written and edited to, when asked to approve it", () => {
+  const file = '/home/.claude/plans/quiet-fox.md'
+  const calls = [
+    { name: 'Write', input: { file_path: file, content: '# Plan\n1. one' } },
+    { name: 'Edit', input: { file_path: file, old_string: '1. one', new_string: '1. first' } },
+    // Its own copy is of before the edit.
+    { name: 'ExitPlanMode', input: { plan: '# Plan\n1. one' } },
+  ]
+  const [turn] = read('claude', [
+    { type: 'user', uuid: 'u', parentUuid: null, timestamp: at(0), message: { content: 'plan it' } },
+    ...calls.map((c, i) => ({
+      type: 'assistant',
+      uuid: `a${i}`,
+      parentUuid: i ? `a${i - 1}` : 'u',
+      timestamp: at(i + 1),
+      message: { content: [{ type: 'tool_use', id: `t${i}`, ...c }] },
+    })),
+  ])
+  expect(turn?.items.at(-1)).toEqual({ kind: 'plan', text: '# Plan\n1. first' })
+})
