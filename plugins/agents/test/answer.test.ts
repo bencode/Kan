@@ -29,6 +29,27 @@ test("a choice goes as keys from where the cursor is", async () => {
   assert.deepEqual(await give({ kind: "cancel" }), { outcome: "sent", sent: ["esc"] });
 });
 
+test("two permissions that differ in the command alone are two questions", () => {
+  const claude = (command: string[]) => [
+    "─".repeat(40), " Bash command", "", ...command.map(line => `   ${line}`), "   Clean the build folder", "",
+    " This command requires approval", "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " Esc to cancel · Tab to amend",
+  ];
+  const codex = (command: string[]) => [
+    "• I will clean up.", "", "  Would you like to run the following command?", "", ...command.map((line, i) => `  ${i ? " " : "$"} ${line}`), "",
+    "› 1. Yes, proceed (y)", "  2. No (esc)", "", "  Press enter to confirm or esc to cancel",
+  ];
+  const long = Array.from({ length: 30 }, (_, i) => `echo ${i}`);
+  const rests = [[], long, ["cat <<END", "--------", "* one", "> two", "END"]];
+  for (const dialog of [claude, codex]) {
+    for (const rest of rests) {
+      const [build, work] = ["rm -rf build", "rm -rf ~/work"].map(first => readPrompt(dialog([first, ...rest]).join("\n"), undefined));
+      assert.equal(build?.kind, "menu");
+      assert.notEqual(build?.fingerprint, work?.fingerprint);
+      assert.ok(build && asked(build, undefined).detail.includes("rm -rf build"));
+    }
+  }
+});
+
 test("no key goes to a question that is not the one shown", async () => {
   assert.deepEqual(await give({ kind: "pick", n: 1 }, menu(0, "rm -rf src")), { outcome: "changed", sent: [] });
   assert.deepEqual(await give({ kind: "cancel" }, "Done."), { outcome: "changed", sent: [] });

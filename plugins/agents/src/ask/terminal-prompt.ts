@@ -61,10 +61,11 @@ export type TerminalPrompt =
 
 const MAX_FOOTER_SCAN = 6
 const MAX_FOOTER_LINES = 4
-const MAX_BODY_LINES = 18
 const MAX_RAW_LINES = 24
 const MAX_HEADING_LEN = 40
 
+/** The rule above a dialog: drawn, not the dashes a command may hold. */
+const DIALOG_RULE = /^[ \t]*[─━═]{8,}[ \t]*$/
 const HR_LINE = /^[ \t]*[─━═-]{8,}[ \t]*$/
 /** A rule with a label in it, as Claude Code draws a named session's name on its prompt box. */
 const NAMED_RULE = /^[ \t]*[─━═]{8,}[ \t]+\S.*[─━═][ \t]*$/
@@ -73,6 +74,8 @@ const BOX_TOP = /^[ \t]*[┌╭][─━═]+[┐╮][ \t]*$/
 const OPTION_START = /^([ \t]*)(?:([>❯›▸])[ \t]+)?([1-9])\.[ \t]+(.+?)[ \t]*$/
 const CHECKBOX_PREFIX = /^(\[[ xX✓✔]\]|[☐☑◻◼])\s+(.+)$/
 const CHECKED_MARK = /[xX✓✔☑◼]/
+/** What an agent marks its activity with, without the `*` and `>` a command's lines may start with. */
+const ACTIVITY = /^[•⏺○●❯›▸·✢✳✶✻✽]/
 const BULLET_OR_MARKER = /^[•⏺○●>❯›▸*·✢✳✶✻✽]/
 
 const FOOTER_HINT =
@@ -173,12 +176,13 @@ function stripFooter(lines: string[]): {
   }
 }
 
-/** Extracts an optional dialog heading and context body above `menuStart`. */
+/** Extracts an optional dialog heading and context body above `menuStart`. The body is whole: what is
+ * left out is neither seen before it is approved nor missed when it changes. */
 function extractContext(lines: string[], menuStart: number): { heading?: string; body: string } {
   let hrIdx = -1
   for (let i = menuStart - 1; i >= 0; i -= 1) {
     const line = lines[i] ?? ''
-    if (HR_LINE.test(line) || BOX_TOP.test(line)) {
+    if (DIALOG_RULE.test(line) || BOX_TOP.test(line)) {
       hrIdx = i
       break
     }
@@ -199,19 +203,18 @@ function extractContext(lines: string[], menuStart: number): { heading?: string;
       }
       break
     }
-    const capped = bodyLines.slice(-MAX_BODY_LINES)
     return {
       ...(heading ? { heading } : {}),
-      body: capped.join('\n'),
+      body: bodyLines.join('\n'),
     }
   }
 
   // Without a divider, stop above prior chat/spinner activity markers so elapsed timers or old
   // turns are not pulled into the prompt body or fingerprint.
-  let start = Math.max(0, menuStart - MAX_BODY_LINES)
-  for (let i = menuStart - 1; i >= start; i -= 1) {
+  let start = 0
+  for (let i = menuStart - 1; i >= 0; i -= 1) {
     const trimmed = (lines[i] ?? '').trim()
-    if (trimmed && BULLET_OR_MARKER.test(trimmed)) {
+    if (ACTIVITY.test(trimmed)) {
       start = i + 1
       break
     }
@@ -235,13 +238,13 @@ function buildRawExcerpt(lines: string[]): string {
   return chosen.slice(-MAX_RAW_LINES).join('\n')
 }
 
-/** Stable question anchor from the bottom of `body` (avoids dynamic lines far above the dialog). */
+/** What tells the dialog from another: all of it. Two permissions can differ in the command alone. */
 function promptAnchor(body: string): string {
-  const nonEmpty = body
+  return body
     .split('\n')
     .map(l => l.trim())
     .filter(Boolean)
-  return nonEmpty.slice(-3).join('\n')
+    .join('\n')
 }
 
 type OptionHit = {
