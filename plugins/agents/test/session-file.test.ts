@@ -17,9 +17,12 @@ test("where each kind keeps its session", () => {
   assert.deepEqual(sessionFiles(pi), ["/Users/me/.pi/s.jsonl"]);
   const id = "01a1e769-a53d-7080-93e6-89da6a440837";
   const codex: Agent = { ...base, agent: "codex", cwd: "/Users/me/w", agent_session: { kind: "id", value: id } };
-  const t = new Date(0x01a1e769a53d);
   const two = (n: number) => String(n).padStart(2, "0");
-  const stamp = `${t.getFullYear()}-${two(t.getMonth() + 1)}-${two(t.getDate())}T${two(t.getHours())}-${two(t.getMinutes())}-${two(t.getSeconds())}`;
-  assert.deepEqual(sessionFiles(codex), [`/Users/me/.codex/sessions/${stamp.slice(0, 10).replace(/-/g, "/")}/rollout-${stamp}-${id}.jsonl`]);
+  // Its name's time may be up to 3 s after its id's.
+  assert.deepEqual(sessionFiles(codex), [0, 1, 2, 3].map(later => {
+    const t = new Date(0x01a1e769a53d + later * 1000);
+    const stamp = `${t.getFullYear()}-${two(t.getMonth() + 1)}-${two(t.getDate())}T${two(t.getHours())}-${two(t.getMinutes())}-${two(t.getSeconds())}`;
+    return `/Users/me/.codex/sessions/${stamp.slice(0, 10).replace(/-/g, "/")}/rollout-${stamp}-${id}.jsonl`;
+  }));
   assert.deepEqual(sessionFiles({ ...base, agent: "gemini", cwd: "/Users/me" }), []);
 });

@@ -20,14 +20,17 @@ export function sessionFiles(agent: Agent, claudeDirs: string[] = []): string[] 
   }
   if (agent.agent === "codex") {
     // ~/.codex/sessions/YYYY/MM/DD/rollout-<local start time>-<id>.jsonl; a
-    // Codex id is a UUIDv7, whose first 48 bits are when it started.
+    // Codex id is a UUIDv7, whose first 48 bits are when it started. The
+    // name's time is taken after the id's, up to 3 s later.
     const ms = parseInt(session.value.replace(/-/g, "").slice(0, 12), 16);
     if (!Number.isFinite(ms)) return [];
-    const t = new Date(ms);
     const two = (n: number) => String(n).padStart(2, "0");
-    const day = `${t.getFullYear()}/${two(t.getMonth() + 1)}/${two(t.getDate())}`;
-    const time = `${t.getFullYear()}-${two(t.getMonth() + 1)}-${two(t.getDate())}T${two(t.getHours())}-${two(t.getMinutes())}-${two(t.getSeconds())}`;
-    return [`${home}/.codex/sessions/${day}/rollout-${time}-${session.value}.jsonl`];
+    return [0, 1, 2, 3].map(later => {
+      const t = new Date(ms + later * 1000);
+      const day = `${t.getFullYear()}/${two(t.getMonth() + 1)}/${two(t.getDate())}`;
+      const time = `${day.replace(/\//g, "-")}T${two(t.getHours())}-${two(t.getMinutes())}-${two(t.getSeconds())}`;
+      return `${home}/.codex/sessions/${day}/rollout-${time}-${session.value}.jsonl`;
+    });
   }
   return [];
 }
