@@ -254,7 +254,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
       item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:)), ""),
     ])
     NSApp.windowsMenu = main.items.last?.submenu
+    // Plugins' shortcuts, under Show Side Panel, once Kan's own are all known.
+    if let view = main.items.first(where: { $0.submenu?.title == "View" })?.submenu,
+       let toggle = view.items.firstIndex(where: { $0.title == CommandTable.byName["panel.toggle"]?.title }) {
+      for (offset, item) in panelShortcuts(taken: keyEquivalents(in: main)).enumerated() {
+        view.insertItem(indented(item), at: toggle + 1 + offset)
+      }
+    }
     return main
+  }
+
+  /// Every key combination the menus already answer, as `panelShortcuts` compares them.
+  private func keyEquivalents(in menu: NSMenu) -> Set<String> {
+    var taken = Set<String>()
+    for item in menu.items {
+      if !item.keyEquivalent.isEmpty { taken.insert(Self.combo(item.keyEquivalent, item.keyEquivalentModifierMask)) }
+      if let submenu = item.submenu { taken.formUnion(keyEquivalents(in: submenu)) }
+    }
+    return taken
+  }
+
+  private static func combo(_ key: String, _ mods: NSEvent.ModifierFlags) -> String {
+    "\(mods.intersection([.command, .option, .control, .shift]).rawValue) \(key)"
+  }
+
+  /// A menu item for each side panel whose manifest gives it a shortcut
+  /// (`"side_panel": {"shortcut": "cmd+shift+k"}`): it shows or hides that
+  /// panel. Read once, when Kan starts; a shortcut in `taken` (Kan's own, or
+  /// an earlier plugin's) stays as it is, and the plugin's is left out.
+  private func panelShortcuts(taken: Set<String>) -> [NSMenuItem] {
+    var taken = taken
+    return Plugins.panels().compactMap { panel in
+      guard let keys = panel.shortcut else { return nil }
+      guard let event = try? KeyInput.events(for: keys, window: nil).first,
+            let key = event.charactersIgnoringModifiers else {
+        NSLog("[kan] plugin \(panel.id): side_panel.shortcut \"\(keys)\" is not a key combination")
+        return nil
+      }
+      var mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+      // AppKit's convention: a character Shift changed ("K", "}") implies it;
+      // a key it does not change (Return, arrows, back-tab) keeps it.
+      if key != key.lowercased() || "~!@#$%^&*()_+{}|:\"<>?".contains(key) { mods.remove(.shift) }
+      guard taken.insert(Self.combo(key, mods)).inserted else {
+        NSLog("[kan] plugin \(panel.id): side_panel.shortcut \"\(keys)\" is taken; it stays as it was")
+        return nil
+      }
+      return menuTarget.item("panel.toggle", ["plugin": panel.id], title: panel.name, key: key, mods: mods)
+    }
   }
 }
 

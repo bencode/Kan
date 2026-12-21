@@ -47,6 +47,11 @@ extension BrowserWindowController {
     return panel.id
   }
 
+  /// Keys go to the side panel's page (after a plugin's shortcut showed it).
+  func focusPanel() {
+    sidePanel.browser?.focus()
+  }
+
   func closePanel() {
     sidePanel.close()
     devTools.containerDidResize()

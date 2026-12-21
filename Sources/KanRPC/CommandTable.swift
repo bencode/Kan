@@ -85,13 +85,15 @@ public enum CommandTable {
     ("window", "browser windows: list, new, close, show"),
     ("panel", "the side panel: a plugin beside the page"),
     ("plugin", "plugins: how agents use them (skill), their backgrounds"),
+    ("socket", "local Unix sockets that speak JSON lines (herdr, other daemons)"),
     ("cdp", "raw Chrome DevTools Protocol"),
   ]
 
   public static let all: [CommandSpec] = [
     CommandSpec("app.info", "About Kan",
                 "version, CDP port, default browser, library (the folder for files worth keeping); the window "
-                  + "(the caller's, else the one used last) with its side panel and attention",
+                  + "(the caller's, else the one used last) with the tab it shows (as tab.list reports it), its side panel and "
+                  + "attention",
                 [.window], interactive: false),
     CommandSpec("app.status", "Kan Status",
                 "what Kan itself uses: its processes (browser, renderers, GPU, utilities) with pid, type, memory "
@@ -305,7 +307,10 @@ public enum CommandTable {
                 [.positional("plugin", "plugin id, from kan app plugins", required: false), .window],
                 interactive: false),
     CommandSpec("panel.close", "Close Side Panel", "hide the side panel", [.window], interactive: false),
-    CommandSpec("panel.toggle", "Show Side Panel", "open or close the side panel", [.window]),
+    CommandSpec("panel.toggle", "Show Side Panel",
+                "open or close the side panel; with plugin: close it if it shows that plugin, else show that "
+                  + "plugin (its manifest's side_panel.shortcut runs this)",
+                [.option("plugin", "plugin id, from kan app plugins"), .window]),
 
     CommandSpec("plugin.skill", "Plugin Skill",
                 "how agents use a plugin: the markdown its manifest names (\"skill\": \"SKILL.md\"); "
@@ -317,6 +322,14 @@ public enum CommandTable {
                 [.positional("plugin", "plugin id, from kan app plugins"),
                  .positional("event", "the event as JSON, e.g. {\"type\": \"tab.created\", \"tab\": {…}}",
                              kind: .json)], interactive: false),
+
+    CommandSpec("socket.request", "Socket Request",
+                "send one JSON line to a local Unix socket and reply with the first line it answers (as JSON "
+                  + "when it is JSON); a connection per request. A plugin page reaches only the sockets its "
+                  + "manifest lists (\"sockets\": [\"~/.config/herdr/herdr.sock\"]); --timeout bounds the wait",
+                [.positional("path", "socket path, absolute or ~/…"),
+                 .positional("message", "the JSON value to send, e.g. {\"method\": \"ping\"}", kind: .json)],
+                interactive: false),
 
     CommandSpec("cdp.call", "DevTools Protocol", "raw Chrome DevTools Protocol call",
                 [.positional("method", "e.g. Network.getCookies"),

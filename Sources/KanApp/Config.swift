@@ -24,10 +24,14 @@ final class Config {
     var enabledPlugins: [String] = []
     /// The side panel's default plugin; nil: none, the person chooses.
     var sidePanel: String? = Config.defaultSidePanel
+    /// Each plugin's own settings, by id (`plugins.settings`): objects Kan
+    /// keeps as written and never reads; the plugin does, from app.config.
+    var pluginSettings: [String: Any] = [:]
 
     var json: [String: Any] {
-      ["library": library, "plugins": ["enabled": enabledPlugins, "disabled": disabledPlugins],
-       "side_panel": sidePanel.map { $0 as Any } ?? NSNull()]
+      var plugins: [String: Any] = ["enabled": enabledPlugins, "disabled": disabledPlugins]
+      if !pluginSettings.isEmpty { plugins["settings"] = pluginSettings }
+      return ["library": library, "plugins": plugins, "side_panel": sidePanel.map { $0 as Any } ?? NSNull()]
     }
   }
 
@@ -48,8 +52,14 @@ final class Config {
     Key(name: "plugins") { value, settings in
       guard let value else { return nil }
       guard let plugins = value as? [String: Any] else { return "expected an object for \"plugins\", like {\"disabled\": []}" }
-      if let unknown = plugins.keys.sorted().first(where: { !["enabled", "disabled"].contains($0) }) {
-        return "unknown setting \"plugins.\(unknown)\" (known: plugins.enabled, plugins.disabled)"
+      if let unknown = plugins.keys.sorted().first(where: { !["enabled", "disabled", "settings"].contains($0) }) {
+        return "unknown setting \"plugins.\(unknown)\" (known: plugins.enabled, plugins.disabled, plugins.settings)"
+      }
+      if let value = plugins["settings"] {
+        guard let each = value as? [String: Any], each.values.allSatisfy({ $0 is [String: Any] }) else {
+          return "plugins.settings must be an object of each plugin's settings, like {\"agents\": {…}}"
+        }
+        settings.pluginSettings = each
       }
       for (key, list) in [("enabled", \Settings.enabledPlugins), ("disabled", \Settings.disabledPlugins)] {
         guard let value = plugins[key] else { continue }

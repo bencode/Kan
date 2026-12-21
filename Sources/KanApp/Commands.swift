@@ -170,6 +170,7 @@ final class Commands {
                            "library": config.libraryURL.path, "window": window.id,
                            "panel": window.panelPlugin.map { $0 as Any } ?? NSNull(),
                            "panelOpen": window.panelOpen,
+                           "tab": window.activeTab.map { window.describe($0) as Any } ?? NSNull(),
                            "attention": window.activeTime.attention]))
     }
     on("app.status") { call in call.reply(.success(AppStatus.read(windows: windows))) }
@@ -655,15 +656,57 @@ final class Commands {
       try self.window(call).closePanel()
       call.reply(.success(["panel": NSNull()]))
     }
-    on("panel.toggle", checked: { _ in current()?.panelOpen == true }) { [unowned self] call in
+    on("panel.toggle", checked: { args in
+      guard let plugin = args["plugin"] as? String else { return current()?.panelOpen == true }
+      return current()?.panelPlugin == plugin
+    }) { [unowned self] call in
       let window = try self.window(call)
-      if window.panelOpen {
+      if let plugin = call.string("plugin") {
+        // A plugin's shortcut: away if it is the one shown, else to it, with
+        // the keyboard in its page so the person can type at once.
+        if window.panelPlugin == plugin {
+          window.closePanel()
+        } else {
+          try window.openPanel(plugin)
+          window.focusPanel()
+        }
+      } else if window.panelOpen {
         window.closePanel()
       } else {
         // Showing the panel: with nothing chosen, it asks the person to pick.
         try window.openPanel(nil, choose: true)
       }
       call.reply(.success(["panel": window.panelPlugin.map { $0 as Any } ?? NSNull(), "panelOpen": window.panelOpen]))
+    }
+    on("socket.request") { [unowned self] call in
+      let path = call.required("path")
+      // A plugin page reaches only the sockets its manifest lists; agents and
+      // the person (who have a shell anyway) reach any.
+      switch call.caller {
+      case .plugin(let id), .person(via: let id):
+        guard Plugins.allowsSocket(id, path) else {
+          throw RPCError("plugin \"\(id)\" may not reach \(path): list it in its manifest.json's \"sockets\"")
+        }
+      case .human, .agent: break
+      }
+      let message = call.params["message"] ?? NSNull()
+      guard let data = try? JSONSerialization.data(withJSONObject: message, options: [.fragmentsAllowed]) else {
+        throw RPCError("message must be JSON")
+      }
+      let line = String(decoding: data, as: UTF8.self)
+      let timeout = self.timeout
+      let reply = call.reply
+      DispatchQueue.global(qos: .userInitiated).async {
+        let result: Result<Any, RPCError>
+        do {
+          let answer = try LocalSocket.request(path: path, line: line, timeout: timeout)
+          let json = try? JSONSerialization.jsonObject(with: Data(answer.utf8), options: [.fragmentsAllowed])
+          result = .success(json ?? answer)
+        } catch {
+          result = .failure(RPCError("\(error)"))
+        }
+        DispatchQueue.main.async { reply(result) }
+      }
     }
     on("plugin.skill") { call in call.reply(.success(try Plugins.skill(call.required("plugin")))) }
     on("plugin.run") { call in

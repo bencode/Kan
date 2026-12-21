@@ -215,6 +215,8 @@ export type AppInfo = {
   tabsCollapsed: boolean;
   /** The caller's window (a plugin page's own), else the one used last; panel and attention are its. */
   window: number;
+  /** The tab that window shows, as tab.list reports it. */
+  tab: Tab | null;
   /** The plugin in the side panel. */
   panel: string | null;
   panelOpen: boolean;

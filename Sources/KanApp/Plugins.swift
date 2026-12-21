@@ -36,6 +36,12 @@ enum Plugins {
     /// The page shown in the side panel, a path inside the folder
     /// (Chrome's `"side_panel": {"default_path": …}`).
     let sidePanel: String?
+    /// The keys that show or hide its side panel (`"side_panel": {"shortcut":
+    /// "cmd+shift+k"}`), read when Kan starts.
+    let shortcut: String?
+    /// Local sockets its pages may reach with `socket.request` (`"sockets":
+    /// ["~/.config/herdr/herdr.sock"]`), with `~` expanded.
+    let sockets: [String]
     /// A function Kan runs on events (see Backgrounds).
     let background: Background?
     /// How agents use the plugin: a markdown file in the folder (`kan plugin skill`).
@@ -72,6 +78,14 @@ enum Plugins {
     let url: String
     /// The icon file, if the manifest names one that exists.
     let icon: URL?
+    /// Keys that show or hide it, as `app.key` takes them.
+    let shortcut: String?
+  }
+
+  /// Whether a plugin's manifest lists this socket (`"sockets"`).
+  static func allowsSocket(_ id: String, _ path: String) -> Bool {
+    guard let manifest = folder(id).flatMap({ try? self.manifest(id, in: $0.0) }) else { return false }
+    return manifest.sockets.contains(LocalSocket.expand(path))
   }
 
   struct Failure: Error, CustomStringConvertible {
@@ -152,6 +166,8 @@ enum Plugins {
         if !manifest.enabledByDefault { info["default"] = false }
         if let icon = manifest.icon { info["icon"] = "kan://\(plugin.id)/\(icon)" }
         if let panel = manifest.sidePanel { info["sidePanel"] = "kan://\(plugin.id)/\(panel)" }
+        if let shortcut = manifest.shortcut { info["shortcut"] = shortcut }
+        if !manifest.sockets.isEmpty { info["sockets"] = manifest.sockets }
         if manifest.skill != nil { info["skill"] = "kan plugin skill \(plugin.id)" }
         if let background = manifest.background {
           var state = Backgrounds.shared.state(of: plugin.id)
@@ -184,7 +200,7 @@ enum Plugins {
       guard plugin.enabled, case .success(let manifest) = plugin.manifest,
             let path = manifest.sidePanel else { return nil }
       return Panel(id: plugin.id, name: manifest.name, url: "kan://\(plugin.id)/\(path)",
-                   icon: manifest.icon.flatMap { try? resolve(plugin.id, $0) })
+                   icon: manifest.icon.flatMap { try? resolve(plugin.id, $0) }, shortcut: manifest.shortcut)
     }
   }
 
@@ -251,11 +267,24 @@ enum Plugins {
     guard let name = try text("name") else { throw Failure("\(file): \"name\" is required") }
     guard let version = try text("version") else { throw Failure("\(file): \"version\" is required") }
     var sidePanel: String?
+    var shortcut: String?
     if let value = fields["side_panel"] {
+      let shape = "\"side_panel\" must be like {\"default_path\": \"panel.html\", \"shortcut\": \"cmd+shift+k\"}"
       guard let panel = value as? [String: Any], let path = panel["default_path"] as? String, !path.isEmpty else {
-        throw Failure("\(file): \"side_panel\" must be like {\"default_path\": \"panel.html\"}")
+        throw Failure("\(file): \(shape)")
       }
       sidePanel = path
+      if let keys = panel["shortcut"] {
+        guard let keys = keys as? String, !keys.isEmpty else { throw Failure("\(file): \(shape)") }
+        shortcut = keys
+      }
+    }
+    var sockets: [String] = []
+    if let value = fields["sockets"] {
+      guard let paths = value as? [String], paths.allSatisfy({ LocalSocket.expand($0).hasPrefix("/") }) else {
+        throw Failure("\(file): \"sockets\" must be paths, absolute or ~/…, like [\"~/.config/herdr/herdr.sock\"]")
+      }
+      sockets = paths.map(LocalSocket.expand)
     }
     var background: Background?
     if let value = fields["background"] {
@@ -272,7 +301,7 @@ enum Plugins {
       throw Failure("\(file): \"enabled\" must be true or false")
     }
     return Manifest(name: name, version: version, description: try text("description"), icon: try text("icon"),
-                    sidePanel: sidePanel, background: background, skill: try text("skill"), enabledByDefault: enabled)
+                    sidePanel: sidePanel, shortcut: shortcut, sockets: sockets, background: background, skill: try text("skill"), enabledByDefault: enabled)
   }
 
   private static func isDirectory(_ url: URL) -> Bool {
