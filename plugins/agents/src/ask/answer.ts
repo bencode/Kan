@@ -3,6 +3,7 @@
 // are drawn (terminal-prompt.ts). The screen is read again first, so no key
 // goes to a question the person has not seen.
 import { type ClaudeAsk, type ClaudeGoal, claudePrompt, driveClaude, squash, SUBMIT, typing } from "./claude-ask.ts";
+import { keepsForAll, openMenu } from "./menu.ts";
 import {
   answerKeySteps, multiSelectKeySteps, parseTerminalPrompt, type TerminalPrompt,
 } from "./terminal-prompt.ts";
@@ -26,8 +27,13 @@ export type Io = {
  * the screen not being as expected; or the card gone meanwhile. */
 export type Outcome = "sent" | "changed" | "stuck" | "gone";
 
-export const readPrompt = (screen: string, ask: ClaudeAsk | undefined): TerminalPrompt | undefined =>
-  ask ? claudePrompt(screen, ask) : parseTerminalPrompt(screen);
+export function readPrompt(screen: string, ask: ClaudeAsk | undefined): TerminalPrompt | undefined {
+  if (ask) return claudePrompt(screen, ask);
+  const read = parseTerminalPrompt(screen);
+  const menu = openMenu(screen);
+  if (!menu || (read?.kind !== "raw" && !keepsForAll(menu))) return read;
+  return { kind: "raw", excerpt: menu, canCancel: true, fingerprint: `raw\0${menu}` };
+}
 
 /** Without the rules drawn between parts, or the margin all lines have. */
 function unframed(lines: string[]): string[] {
