@@ -3,20 +3,26 @@
   // Codex, pi), read as it grows and told into turns (chat/, from Isbell);
   // for other kinds, or until the file is there, what its terminal shows.
   // While it waits on the person, the question as the terminal shows it and
-  // keys to answer; then a box that types into it.
+  // keys to answer; then the composer, which writes to it and stops it.
   import { tick, untrack } from "svelte";
-  import { modelName } from "./chat/tools.ts";
+  import { unrecorded, type Sent } from "./chat/sent.ts";
   import { entriesOf, readsRecord, turnsOf } from "./chat/turns.ts";
   import type { ChatTurn } from "./chat/types.ts";
-  import Conversation, { type Pending } from "./Conversation.svelte";
+  import Composer from "./Composer.svelte";
+  import Conversation from "./Conversation.svelte";
   import { follow, type Follower } from "./follow";
   import { HerdrError, type Agent, type Herdr } from "./herdr";
   import { answerKeys, label, target, tidy } from "./model";
   import { kan } from "./client";
   import { sessionFiles } from "./session-file";
-  import type { Stage } from "./steps";
+  import { interrupted, unfinished, type Progress, type Stage } from "./steps";
 
-  let { agent, api }: { agent: Agent; api: Herdr } = $props();
+  let { agent, api, onprogress }: {
+    agent: Agent;
+    api: Herdr;
+    /** Told where its last turn is, for the bar. */
+    onprogress: (progress: Progress) => void;
+  } = $props();
 
   const every = 1200;
   /** Turns shown at first; earlier ones come on asking. */
@@ -42,31 +48,40 @@
   let terminal = $state(!readsRecord(first.agent));
   let screen = $state("");
   let question = $state("");
-  let pending = $state<Pending[]>([]);
-  let draft = $state("");
-  let error = $state("");
-  let sending = $state(false);
+  let sent = $state.raw<Sent[]>([]);
+  /** Reading the session went wrong; the next read that goes well clears it. */
+  let unread = $state("");
+  /** What was last done to the agent was refused: it stays until something
+   * else is done, or the question that refused it is answered. */
+  let refused = $state("");
   let scroller: HTMLElement | undefined = $state();
   let column: HTMLElement | undefined = $state();
   /** The end is out of sight. */
   let away = $state(false);
-  let input: HTMLTextAreaElement | undefined = $state();
 
   const status = $derived(agent.agent_status);
   const visible = $derived(turns.slice(Math.max(0, turns.length - shown)));
-  const model = $derived(turns.at(-1)?.model);
-  /** herdr does not always see an agent working (pi's), so the record says
-   * so too: the last turn has its question and no end, or a call running. */
-  const working = $derived(status === "working" || (status !== "blocked" && unfinished(turns.at(-1))));
+  const last = $derived(turns.at(-1));
+  const stage = $derived<Stage>(
+    status === "blocked" ? "asking" : status === "working" || unfinished(last) ? "working" : "done",
+  );
+  const pending = $derived(unrecorded(sent, turns));
 
-  const stage = $derived<Stage>(status === "blocked" ? "asking" : working ? "working" : "done");
+  $effect(() => {
+    onprogress({
+      stage,
+      // What was just sent begins a turn before the record has it.
+      since: pending.find(p => !p.queued)?.at ?? (last?.at || undefined),
+      over: last?.at && last.took !== undefined ? last.at + last.took : undefined,
+      stopped: interrupted(last),
+    });
+  });
 
-  function unfinished(turn: ChatTurn | undefined): boolean {
-    if (!turn) return false;
-    const last = turn.items.at(-1);
-    if (last?.kind === "tool") return !last.done;
-    return !!turn.you && turn.took === undefined && !turn.items.some(i => i.kind === "text");
-  }
+  let asked = false;
+  $effect(() => {
+    if (asked && stage !== "asking") refused = "";
+    asked = stage === "asking";
+  });
 
   /** A read under way: reads do not overlap, or two would take the same
    * part of the file and the record would hold its lines twice. */
@@ -94,9 +109,9 @@
       }
       if (follower === undefined) {
         const settings = (await kan.app.config().catch(() => null)) as
-          { values?: { plugins?: { settings?: { agents?: { claude_dirs?: unknown } } } } } | null;
+          { path?: string; values?: { plugins?: { settings?: { agents?: { claude_dirs?: unknown } } } } } | null;
         const dirs = settings?.values?.plugins?.settings?.agents?.claude_dirs;
-        const files = readsRecord(kind) ? sessionFiles(agent, Array.isArray(dirs) ? dirs.filter(d => typeof d === "string") : []) : [];
+        const files = readsRecord(kind) ? sessionFiles(agent, Array.isArray(dirs) ? dirs.filter(d => typeof d === "string") : [], settings?.path) : [];
         follower = files.length ? follow(files) : null;
         terminal = !follower;
       }
@@ -110,11 +125,7 @@
             try { records.push(JSON.parse(line)); } catch { /* a part of a line, where reading began */ }
           }
           clipped = follower.clipped;
-          const next = turnsOf(entriesOf(kind, records));
-          turns = next;
-          // What was sent is shown until the record has it.
-          const asked = new Set(next.slice(-5).map(t => t.you?.text.trim()));
-          pending = pending.filter(p => !asked.has(p.text.trim()));
+          turns = turnsOf(entriesOf(kind, records));
         }
       }
       if (terminal) {
@@ -122,9 +133,9 @@
       }
       // The question on screen, while the agent waits on the person.
       question = agent.agent_status === "blocked" ? lastLines(tidy(await api.screen(name)), 24) : "";
-      error = "";
+      unread = "";
     } catch (e) {
-      error = message(e);
+      unread = message(e);
     }
   }
 
@@ -187,48 +198,35 @@
     };
   });
 
-  $effect(() => { input?.focus(); });
-
   function message(e: unknown): string {
     if (e instanceof HerdrError && e.code === "agent_blocked") return "It is waiting on you: answer it above first.";
     return e instanceof Error ? e.message : String(e);
   }
 
-  async function send() {
-    const prompt = draft.trim();
-    if (!prompt || sending) return;
-    sending = true;
-    error = "";
+  /** Do something to the agent; whether it was taken. */
+  async function act(does: () => Promise<unknown>): Promise<boolean> {
+    refused = "";
     try {
-      await api.prompt(name, prompt);
-      draft = "";
-      if (follower && !terminal) pending = [...pending, { text: prompt, at: Date.now() }];
-      await tick();
-      toEnd();
+      await does();
       setTimeout(read, 300);
+      return true;
     } catch (e) {
-      error = message(e);
-    } finally {
-      sending = false;
-      input?.focus();
+      refused = message(e);
+      return false;
     }
   }
 
-  async function press(key: string) {
-    error = "";
-    try {
-      await api.sendKeys(name, [key]);
-      setTimeout(read, 300);
-    } catch (e) {
-      error = message(e);
-    }
+  async function send(text: string): Promise<boolean> {
+    const after = turns.at(-1)?.id ?? null;
+    const queued = stage === "working";
+    if (!(await act(() => api.prompt(name, text)))) return false;
+    if (follower && !terminal) sent = [...pending, { text, at: Date.now(), after, queued }];
+    await tick();
+    toEnd();
+    return true;
   }
 
-  function keydown(event: KeyboardEvent) {
-    if (event.isComposing || event.key !== "Enter" || event.shiftKey) return;
-    event.preventDefault();
-    send();
-  }
+  const press = (key: string) => act(() => api.sendKeys(name, [key]));
 </script>
 
 {#snippet asking()}
@@ -266,14 +264,8 @@
   <div class="composer">
     {#if away}<button class="latest" onclick={toEnd}>Latest ↓</button>{/if}
     <div class="column">
-      {#if error}<p class="note error">{error}</p>{/if}
-      <textarea bind:this={input} bind:value={draft} onkeydown={keydown} rows="2"
-        placeholder={`Message ${label(agent)}`}></textarea>
-      <div class="actions">
-        {#if model}<span class="model">{modelName(model)}</span>{/if}
-        <span class="hint">↩ send · ⇧↩ new line</span>
-        <button class="send" onclick={send} disabled={sending || !draft.trim()}>Send</button>
-      </div>
+      <Composer name={label(agent)} model={last?.model} {stage} note={refused || unread} onsend={send}
+        onstop={async () => { await press("esc"); }} />
     </div>
   </div>
 </div>

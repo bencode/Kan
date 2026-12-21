@@ -13,6 +13,9 @@ test("where each kind keeps its session", () => {
     "/Users/me/.rec/claude/accounts/1/config/projects/-Users-me-work-my-app/abc.jsonl",
     "/opt/claude/projects/-Users-me-work-my-app/abc.jsonl",
   ]);
+  // Working outside the home folder: Kan's config says where that is.
+  assert.deepEqual(sessionFiles({ ...claude, cwd: "/tmp/x" }), []);
+  assert.deepEqual(sessionFiles({ ...claude, cwd: "/tmp/x" }, [], "/Users/me/.config/kan/config.json"), ["/Users/me/.claude/projects/-tmp-x/abc.jsonl"]);
   const pi: Agent = { ...base, agent: "pi", agent_session: { kind: "path", value: "/Users/me/.pi/s.jsonl" } };
   assert.deepEqual(sessionFiles(pi), ["/Users/me/.pi/s.jsonl"]);
   const id = "01a1e769-a53d-7080-93e6-89da6a440837";

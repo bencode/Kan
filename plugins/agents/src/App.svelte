@@ -5,9 +5,10 @@
   // seconds while this page is visible.
   import { kan } from "./client";
   import { herdr, type Agent } from "./herdr";
-  import { attention, folder, label, pick, project, statusText, target } from "./model";
+  import { folder, label, pick, project, stateText, target } from "./model";
   import NewSession from "./NewSession.svelte";
   import Session from "./Session.svelte";
+  import type { Progress } from "./steps";
   import Switcher from "./Switcher.svelte";
 
   const api = herdr(kan);
@@ -21,9 +22,20 @@
   let creating = $state(false);
 
   const current = $derived(agents ? pick(agents, chosen) : null);
-  /** What waits on the person in the sessions not shown. */
-  const others = $derived(attention((agents ?? []).filter(a => a !== current)));
+  /** The sessions not shown that wait on the person. */
+  const waiting = $derived((agents ?? []).filter(a => a !== current && a.agent_status === "blocked"));
   const showNew = $derived(creating || (agents !== null && current === null));
+
+  /** Where the shown session's last turn is, and the time it is told by. */
+  let progress = $state<Progress>({ stage: "done" });
+  let now = $state(Date.now());
+  const dot = $derived({ asking: "blocked", working: "working", done: current?.agent_status }[progress.stage]);
+  $effect(() => {
+    now = Date.now();
+    if (progress.stage !== "working") return;
+    const timer = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(timer);
+  });
 
   function load(): string | null {
     try { return localStorage.getItem(remembered); } catch { return null; }
@@ -86,15 +98,23 @@
     <button class="switch" class:open={switching} onclick={() => (switching = !switching)} disabled={!agents?.length}
       title="Sessions">
       {#if current && !showNew}
-        <span class="dot {current.agent_status}"></span>
+        <span class="dot {dot}"></span>
         <span class="title">{label(current)}</span>
-        <span class="sub" title={folder(current)}>{project(folder(current))} · {statusText[current.agent_status]}</span>
+        <span class="sub" title={folder(current)}>{project(folder(current))}</span>
       {:else}
         <span class="title">New session</span>
       {/if}
-      {#if agents?.length}<span class="caret">▾</span>{/if}
-      {#if others.blocked}<span class="badge blocked" title="Other sessions waiting on you">{others.blocked}</span>{/if}
+      {#if agents?.length}
+        <svg class="caret" viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m3 4.5 3 3 3-3" /></svg>
+      {/if}
     </button>
+    {#if current && !showNew}
+      <span class="state {progress.stage}">{stateText(current.agent_status, progress, now)}</span>
+    {/if}
+    {#if waiting.length}
+      <button class="waiting" title={waiting.map(label).join(", ")}
+        onclick={() => (waiting.length === 1 ? choose(target(waiting[0])) : (switching = true))}>{waiting.length} waiting</button>
+    {/if}
   </header>
 
   {#if error}<p class="note error">{error}</p>{/if}
@@ -109,7 +129,7 @@
       oncancel={agents.length && current ? () => (creating = false) : undefined} />
   {:else if current}
     {#key target(current)}
-      <Session agent={current} {api} />
+      <Session agent={current} {api} onprogress={p => (progress = p)} />
     {/key}
   {/if}
 </div>

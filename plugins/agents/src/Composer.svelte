@@ -1,0 +1,76 @@
+<script lang="ts">
+  // Writing to the agent: Return sends. While it works and nothing is
+  // written, the button stops it, as Escape does.
+  import { modelName } from "./chat/tools.ts";
+  import type { Stage } from "./steps";
+
+  let { name, model, stage, note, onsend, onstop }: {
+    name: string;
+    model?: string;
+    stage: Stage;
+    /** What went wrong, over the box. */
+    note: string;
+    /** Whether it was taken: the words stay if not. */
+    onsend: (text: string) => Promise<boolean>;
+    onstop: () => Promise<void>;
+  } = $props();
+
+  let draft = $state("");
+  let sending = $state(false);
+  let stopping = $state(false);
+  let input: HTMLTextAreaElement | undefined = $state();
+
+  const working = $derived(stage === "working");
+
+  $effect(() => { input?.focus(); });
+  $effect(() => { if (!working) stopping = false; });
+
+  async function send() {
+    const text = draft.trim();
+    if (!text || sending) return;
+    sending = true;
+    if (await onsend(text)) draft = "";
+    sending = false;
+    input?.focus();
+  }
+
+  /** Once at a time, and not again until it is seen to stop or a while has
+   * passed: Escape on an agent at rest means something else (in Claude Code,
+   * twice goes back in the conversation). */
+  async function stop() {
+    if (!working || stopping) return;
+    stopping = true;
+    await onstop();
+    setTimeout(() => (stopping = false), 4000);
+    input?.focus();
+  }
+
+  function keydown(event: KeyboardEvent) {
+    if (event.isComposing) return;
+    if (event.key === "Escape" && working) {
+      event.preventDefault();
+      stop();
+    } else if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      send();
+    }
+  }
+</script>
+
+{#if note}<p class="note error" role="alert">{note}</p>{/if}
+<div class="box">
+  <textarea bind:this={input} bind:value={draft} onkeydown={keydown} rows="1"
+    placeholder={working ? "Add something for it to read next" : `Message ${name}`}></textarea>
+  <div class="tools">
+    {#if model}<span class="model">{modelName(model)}</span>{/if}
+    {#if working && !draft.trim()}
+      <button class="go" onclick={stop} disabled={stopping} title="Stop (Esc)" aria-label="Stop">
+        <svg viewBox="0 0 16 16" width="14" height="14"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor" /></svg>
+      </button>
+    {:else}
+      <button class="go" onclick={send} disabled={sending || !draft.trim()} title="Send (Return; Shift+Return for a new line)" aria-label="Send">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3.5M3.8 7.5 8 3.3l4.2 4.2" /></svg>
+      </button>
+    {/if}
+  </div>
+</div>

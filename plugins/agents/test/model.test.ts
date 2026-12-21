@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Agent } from "../src/herdr.ts";
-import { attention, folders, groups, label, matches, newName, pick, project, target, tidy } from "../src/model.ts";
+import { folders, groups, label, matches, newName, pick, project, stateText, target, tidy } from "../src/model.ts";
 
 function agent(pane: string, status: Agent["agent_status"], cwd: string, name?: string, kind = "claude"): Agent {
   return { pane_id: pane, agent: kind, agent_status: status, cwd, foreground_cwd: cwd, name };
@@ -32,9 +32,15 @@ test("a folder's heading is its last part", () => {
   assert.equal(project(""), "?");
 });
 
-test("counts what needs the person", () => {
-  assert.deepEqual(attention([agent("p1", "blocked", "/a"), agent("p2", "done", "/a"), agent("p3", "done", "/b")]),
-    { blocked: 1, done: 2 });
+test("the bar says how long it has worked, or when it was done", () => {
+  const now = new Date(2026, 10, 7, 14, 51).getTime();
+  assert.equal(stateText("working", { stage: "working", since: now - 38_000 }, now), "Working 38s");
+  assert.equal(stateText("idle", { stage: "working" }, now), "Working");
+  assert.equal(stateText("blocked", { stage: "asking", since: now }, now), "Needs you");
+  assert.match(stateText("idle", { stage: "done", over: now - 60_000 }, now), /^Done .*2:50|14:50/);
+  assert.equal(stateText("idle", { stage: "done", over: now - 86_400_000 }, now), "Done Yesterday");
+  assert.equal(stateText("done", { stage: "done", stopped: true }, now), "Stopped");
+  assert.equal(stateText("idle", { stage: "done" }, now), "Idle");
 });
 
 test("a terminal read loses trailing spaces and blank lines", () => {

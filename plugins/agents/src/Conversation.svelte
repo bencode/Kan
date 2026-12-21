@@ -1,8 +1,3 @@
-<script module lang="ts">
-  /** What was sent and is not in the record yet, and when. */
-  export type Pending = { text: string; at: number };
-</script>
-
 <script lang="ts">
   // A session's conversation as a chat: what was asked on the right; under it
   // what the agent did, folded to a line once done, its answer, and the files
@@ -10,10 +5,11 @@
   // the agent at work, or that it asks. What was just sent shows after it
   // until the record has it.
   import type { Snippet } from "svelte";
+  import type { Sent } from "./chat/sent.ts";
   import type { ChatItem, ChatTurn } from "./chat/types.ts";
   import { markdown } from "./markdown";
   import { project } from "./model";
-  import { tell, type Stage } from "./steps";
+  import { interrupted, tell, type Stage } from "./steps";
   import Steps from "./Steps.svelte";
   import { clock, day } from "./time";
 
@@ -23,12 +19,20 @@
     stage: Stage;
     /** What the agent asks, under its last turn, once it is read. */
     asking?: Snippet;
-    pending: Pending[];
+    /** What was sent and is not in the record yet. */
+    pending: Sent[];
   } = $props();
 
   let copied = $state<string | null>(null);
 
   const notes = { interrupted: "Interrupted", failed: "Failed", compacted: "Context compacted" };
+
+  /** Where what was sent is: an agent stopped before it took it may keep it,
+   * and take it with the next. */
+  function whereIs({ queued }: Sent): string {
+    if (!queued) return "Sent";
+    return stage !== "working" && interrupted(turns.at(-1)) ? "Goes with your next message" : "Queued";
+  }
 
   function newDay(i: number): boolean {
     const turn = turns[i];
@@ -104,7 +108,7 @@
   {#if !turns.length && asking}{@render asking()}{/if}
   {#each pending as p (p.at)}
     <section class="turn">
-      <div class="you"><div class="bubble">{p.text}</div><span class="stamp shown">Sent</span></div>
+      <div class="you"><div class="bubble">{p.text}</div><span class="stamp shown">{whereIs(p)}</span></div>
     </section>
   {/each}
 </div>

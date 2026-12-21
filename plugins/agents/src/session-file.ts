@@ -5,12 +5,13 @@ import type { Agent } from "./herdr.ts";
 
 /** Where the agent's session file may be, most likely first, when Kan
  * knows where its kind keeps them. `claudeDirs`: Claude Code's other config
- * folders (CLAUDE_CONFIG_DIR), from the plugin's settings. */
-export function sessionFiles(agent: Agent, claudeDirs: string[] = []): string[] {
+ * folders (CLAUDE_CONFIG_DIR), from the plugin's settings. `config`: where
+ * Kan's own config is, which tells the home folder too. */
+export function sessionFiles(agent: Agent, claudeDirs: string[] = [], config?: string): string[] {
   const session = agent.agent_session;
   if (!session?.value) return [];
   if (session.kind === "path") return [session.value];
-  const home = homeOf(agent);
+  const home = homeOf([agent.cwd, agent.foreground_cwd, config]);
   if (!home) return [];
   const expand = (path: string) => (path === "~" || path.startsWith("~/") ? home + path.slice(1) : path);
   if (agent.agent === "claude" && agent.cwd) {
@@ -35,11 +36,7 @@ export function sessionFiles(agent: Agent, claudeDirs: string[] = []): string[] 
   return [];
 }
 
-/** The home folder, from where the agent works (macOS: /Users/<name>). */
-function homeOf(agent: Agent): string | null {
-  for (const path of [agent.cwd, agent.foreground_cwd, agent.agent_session?.value]) {
-    const home = path?.match(/^\/Users\/[^/]+/)?.[0];
-    if (home) return home;
-  }
-  return null;
+/** The home folder (macOS: /Users/<name>), from paths in it. */
+function homeOf(paths: (string | undefined)[]): string | null {
+  return paths.map(path => path?.match(/^\/Users\/[^/]+/)?.[0]).find(Boolean) ?? null;
 }

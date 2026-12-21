@@ -1,6 +1,8 @@
 // What the panel shows, from herdr's agents and Kan's tabs: no I/O here, so
 // it is tested on its own (test/model.test.ts).
 import type { Agent, Status } from "./herdr.ts";
+import type { Progress } from "./steps.ts";
+import { clock, day, duration } from "./time.ts";
 
 /** What herdr's commands take for an agent: its name, else its pane. */
 export function target(agent: Agent): string {
@@ -58,12 +60,15 @@ export function groups(agents: Agent[]): Group[] {
   return list.sort((a, b) => top(a) - top(b) || a.name.localeCompare(b.name) || a.folder.localeCompare(b.folder));
 }
 
-/** How many agents wait on the person or have finished, for the heading. */
-export function attention(agents: Agent[]): { blocked: number; done: number } {
-  return {
-    blocked: agents.filter(a => a.agent_status === "blocked").length,
-    done: agents.filter(a => a.agent_status === "done").length,
-  };
+/** What the bar says of the session shown: how long it has worked, or when it
+ * was done. Its status by herdr where the record says nothing. */
+export function stateText(status: Status, { stage, since, over, stopped }: Progress, now: number): string {
+  if (stage === "asking") return "Needs you";
+  if (stage === "working") return since ? `Working ${duration(now - since)}` : "Working";
+  const word = stopped ? "Stopped" : "Done";
+  if (over) return `${word} ${day(over, now) === "Today" ? clock(over) : day(over, now)}`;
+  if (stopped) return word;
+  return { idle: "Idle", done: "Done", unknown: "", working: "Working", blocked: "Needs you" }[status];
 }
 
 /** A terminal read, without trailing spaces or blank lines at the end. */
