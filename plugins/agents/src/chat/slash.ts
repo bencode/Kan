@@ -1,7 +1,8 @@
 // The slash commands the chat offers for each agent: only those a chat needs, as the agent itself
 // takes them; any other goes as typed. One that opens the agent's own menu is answered in the panel.
-// Claude Code's `/model x` and `/effort x`, and agy's `/model x`, would set it for every session:
-// they are sent alone, to that menu, where what is chosen is seen. From Isbell.
+// Claude Code's `/model x` and `/effort x` would set it for every session: they are sent alone, to
+// that menu, where what is chosen is seen. agy's `/model` is not offered: herdr's Enter answers its
+// menu as it opens. From Isbell.
 
 export type SlashCommand = {
   name: string
@@ -30,7 +31,7 @@ const SLASH: Readonly<Record<string, readonly SlashCommand[]>> = {
   codex: [
     send('/new', 'Start a new chat'),
     send('/compact', 'Summarize the conversation to free up context'),
-    send('/model', 'Choose the model and reasoning effort', '[model]'),
+    send('/model', 'Choose the model and reasoning effort; they stay the default', '[model]'),
     send('/rename', 'Rename the thread', '<name>'),
   ],
   pi: [
@@ -43,7 +44,6 @@ const SLASH: Readonly<Record<string, readonly SlashCommand[]>> = {
   agy: [
     send('/clear', 'Start a new conversation'),
     send('/compact', 'Summarize the conversation to free up context'),
-    menu('/model', 'Set a model; it stays the default'),
     send('/plan', 'Plan carefully before executing a task', '<task>'),
   ],
 }
@@ -61,6 +61,9 @@ export function slashItems(kind: string | undefined, text: string): SlashCommand
 
 /** The words a chosen command leaves in the box: a space after it where more is written. */
 export const chosen = (c: SlashCommand) => (c.args ? `${c.name} ` : c.name)
+
+/** Whether it is a command, listed here or not, and not a path. */
+export const isCommand = (text: string) => /^\/[\w:-]+(?:\s|$)/.test(text)
 
 /** What is sent for what was written, or what is missing from it. */
 export function routeSlash(kind: string | undefined, text: string): { send: string } | { missing: string } {

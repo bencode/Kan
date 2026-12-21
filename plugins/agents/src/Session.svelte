@@ -12,7 +12,7 @@
   import { contextOf, type Context } from "./chat/context.ts";
   import { readFooter, stepOnce, type Footer } from "./chat/footer.ts";
   import { unrecorded, type Sent } from "./chat/sent.ts";
-  import { routeSlash } from "./chat/slash.ts";
+  import { isCommand, routeSlash } from "./chat/slash.ts";
   import { entriesOf, readsRecord, turnsOf } from "./chat/turns.ts";
   import type { ChatTurn } from "./chat/types.ts";
   import Composer from "./Composer.svelte";
@@ -296,7 +296,7 @@
     });
     if (!taken) return false;
     // A command may never be in the record.
-    if (follower && !terminal && !text.startsWith("/")) sent = [...pending, { text, at: Date.now(), after, queued }];
+    if (follower && !terminal && !isCommand(text)) sent = [...pending, { text, at: Date.now(), after, queued }];
     await tick();
     toEnd();
     return true;

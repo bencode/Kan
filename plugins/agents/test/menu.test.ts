@@ -15,6 +15,9 @@ test("a menu open in the input box's place is seen by how it is left", () => {
   assert.match(openMenu(claudeModel) ?? "", /^ {2}Select model/);
   assert.match(openMenu(piLevel) ?? "", /^Thinking Level[^─]*to cancel$/);
   const box = [rule, "❯ ", rule, "  ➜ app | Haiku 5.5"];
+  const working = ["⣷  Generating...", rule, ">", rule, "esc to cancel            auto · Gemini Neon · high"].join("\n");
+  assert.equal(openMenu(working), undefined);
+  assert.equal(openMenu(["Press esc to cancel, it said.", "› Ask Codex", "  GPT-6 high · ~/work", "  ? for shortcuts"].join("\n")), undefined);
   assert.equal(openMenu(["Press esc to cancel, it said.", ...box, "  ⏸ plan mode on (shift+tab to cycle) · esc to interrupt"].join("\n")), undefined);
 });
 

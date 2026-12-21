@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import { contextOf } from '../src/chat/context.ts'
-import { chosen, routeSlash, slashItems } from '../src/chat/slash.ts'
+import { chosen, isCommand, routeSlash, slashItems } from '../src/chat/slash.ts'
 import { expect } from './expect.ts'
 
 const names = (kind: string, text: string) => slashItems(kind, text).map(c => c.name)
@@ -18,6 +18,7 @@ test("a command that would set the agent's default goes alone, one missing its w
   expect(routeSlash('pi', '/model a/b')).toEqual({ send: '/model a/b' })
   expect(routeSlash('codex', '/rename')).toEqual({ missing: 'name' })
   expect(routeSlash('claude', '/something-new now')).toEqual({ send: '/something-new now' })
+  expect(['/my:skill now', '/tmp/a.txt is empty'].map(isCommand)).toEqual([true, false])
   expect(routeSlash('claude', 'what does /model do?')).toEqual({ send: 'what does /model do?' })
 })
 
