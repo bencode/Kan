@@ -7,8 +7,12 @@
   import { tick, untrack } from "svelte";
   import { answer, readPrompt, type Reply } from "./ask/answer.ts";
   import { openAsk } from "./ask/claude-ask.ts";
+  import { openMenu } from "./ask/menu.ts";
   import Asking from "./Asking.svelte";
+  import { contextOf, type Context } from "./chat/context.ts";
+  import { readFooter, stepOnce, type Footer } from "./chat/footer.ts";
   import { unrecorded, type Sent } from "./chat/sent.ts";
+  import { isCommand, routeSlash } from "./chat/slash.ts";
   import { entriesOf, readsRecord, turnsOf } from "./chat/turns.ts";
   import type { ChatTurn } from "./chat/types.ts";
   import Composer from "./Composer.svelte";
@@ -59,7 +63,13 @@
   /** How it was just answered: herdr may still say it waits, or is done, with
    * no question on screen. */
   let answered = $state.raw<{ by: Reply["kind"] } | null>(null);
-  let draft = $state("");
+  /** What was written and not sent, kept for each session. */
+  const kept = `agents.draft.${untrack(() => name)}`;
+  let draft = $state(load());
+  /** What it shows under its input box: the last seen, while a menu hides it. */
+  let footer = $state.raw<Footer>();
+  let stepping = $state(false);
+  let context = $state.raw<Context>();
   /** This view is gone, and sends no more keys. */
   let left = false;
   let sent = $state.raw<Sent[]>([]);
@@ -77,12 +87,14 @@
   const visible = $derived(turns.slice(Math.max(0, turns.length - shown)));
   const last = $derived(turns.at(-1));
   const ask = $derived(openAsk(turns));
+  const piContext = $derived<Context | undefined>(footer?.context?.used === undefined ? undefined : { share: footer.context.used });
   /** What it asks. herdr does not always see that it waits (past the first of
    * Claude Code's questions), so an open question in the record counts too,
-   * once it is on screen. */
+   * once it is on screen; so does a menu it has open. */
   const prompt = $derived.by(() => {
     const read = question ? readPrompt(question, ask) : undefined;
-    return read?.kind === "raw" && (answered || status !== "blocked") ? undefined : read;
+    if (read?.kind !== "raw" || (openMenu(question) && !ask)) return read;
+    return answered || status !== "blocked" ? undefined : read;
   });
   const stage = $derived<Stage>(
     prompt || (status === "blocked" && !answered) ? "asking" : status === "working" || unfinished(last) || (answered && answered.by !== "cancel") ? "working" : "done",
@@ -107,6 +119,17 @@
   });
 
   $effect(() => () => { left = true; });
+
+  function load(): string {
+    try { return localStorage.getItem(kept) ?? ""; } catch { return ""; }
+  }
+
+  $effect(() => {
+    try {
+      if (draft) localStorage.setItem(kept, draft);
+      else localStorage.removeItem(kept);
+    } catch { /* not kept */ }
+  });
 
   let asked = false;
   $effect(() => {
@@ -137,6 +160,8 @@
         records.length = 0;
         turns = [];
         clipped = false;
+        footer = undefined;
+        context = undefined;
       }
       if (follower === undefined) {
         const settings = (await kan.app.config().catch(() => null)) as
@@ -157,6 +182,7 @@
           }
           clipped = follower.clipped;
           turns = turnsOf(entriesOf(kind, records));
+          context = contextOf(kind, records);
         }
       }
       if (terminal) {
@@ -164,8 +190,11 @@
       }
       // The question on screen, while the agent waits on the person.
       const move = moves;
-      const now = agent.agent_status === "blocked" || openAsk(turns) ? await api.screen(name) : "";
-      if (!answering && move === moves) question = now;
+      const now = await api.screen(name);
+      if (!answering && !stepping && move === moves) {
+        question = agent.agent_status === "blocked" || openAsk(turns) || openMenu(now) ? now : "";
+        footer = readFooter(kind, now) ?? footer;
+      }
       unread = "";
     } catch (e) {
       unread = message(e);
@@ -252,8 +281,22 @@
   async function send(text: string): Promise<boolean> {
     const after = turns.at(-1)?.id ?? null;
     const queued = stage === "working";
-    if (!(await act(() => api.prompt(name, text)))) return false;
-    if (follower && !terminal) sent = [...pending, { text, at: Date.now(), after, queued }];
+    const route = routeSlash(kind, text);
+    if ("missing" in route) {
+      refused = `Write the ${route.missing} after ${text.trim()}.`;
+      return false;
+    }
+    const taken = await act(async () => {
+      const now = await api.screen(name);
+      if (openMenu(now)) {
+        question = now;
+        throw new Error("It has a menu open: answer or leave it first.");
+      }
+      await api.prompt(name, route.send);
+    });
+    if (!taken) return false;
+    // A command may never be in the record.
+    if (follower && !terminal && !isCommand(text)) sent = [...pending, { text, at: Date.now(), after, queued }];
     await tick();
     toEnd();
     return true;
@@ -290,6 +333,24 @@
     read();
   }
 
+  /** Its own Shift+Tab: the next mode, or pi's next thinking level. */
+  async function step() {
+    if (stepping || stage !== "done" || !footer) return;
+    stepping = true;
+    refused = "";
+    try {
+      const io = { read: () => api.screen(name), press: () => api.sendKeys(name, ["shift+tab"]), pause: () => pause(150), live: () => !left };
+      const stepped = await stepOnce(io, kind);
+      footer = stepped.footer ?? footer;
+      if (stepped.end === "stuck") refused = "It did not switch. Try again, or look at its terminal.";
+    } catch (e) {
+      refused = message(e);
+    } finally {
+      stepping = false;
+      moves++;
+    }
+  }
+
   const press = (key: string) => act(() => api.sendKeys(name, [key]));
 </script>
 
@@ -320,7 +381,8 @@
           note={refused || unread} keys={!draft} onreply={reply} onkey={press} />
       {/if}
       <div hidden={!!prompt}>
-        <Composer name={label(agent)} model={last?.model} stage={prompt ? "asking" : stage} note={refused || unread} bind:draft onsend={send}
+        <Composer name={label(agent)} {kind} {footer} model={last?.model} context={kind === "pi" ? piContext : context} {stepping}
+          stage={prompt ? "asking" : stage} note={refused || unread} bind:draft onsend={send} onstep={step}
           onstop={async () => { await press("esc"); }} />
       </div>
     </div>

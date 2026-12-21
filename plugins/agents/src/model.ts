@@ -80,19 +80,6 @@ export function tidy(text: string): string {
     .replace(/\n+$/, "");
 }
 
-/** Keys offered while an agent waits on the person, as herdr names them. */
-export const answerKeys: { key: string; label: string }[] = [
-  { key: "enter", label: "Enter" },
-  { key: "esc", label: "Esc" },
-  { key: "up", label: "↑" },
-  { key: "down", label: "↓" },
-  { key: "1", label: "1" },
-  { key: "2", label: "2" },
-  { key: "3", label: "3" },
-  { key: "y", label: "y" },
-  { key: "n", label: "n" },
-];
-
 /** The session the panel shows: the one chosen last while it lives, else
  * the one active most recently. */
 export function pick(agents: Agent[], chosen: string | null): Agent | null {

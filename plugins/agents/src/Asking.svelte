@@ -6,7 +6,7 @@
   import { asked, type Reply } from "./ask/answer.ts";
   import type { ClaudeAsk } from "./ask/claude-ask.ts";
   import type { TerminalPrompt, TerminalPromptMultiOption } from "./ask/terminal-prompt.ts";
-  import { answerKeys } from "./model";
+  import { keysFor, openMenu } from "./ask/menu.ts";
 
   let { who, prompt, ask, screen, busy, note, keys, onreply, onkey }: {
     who: string;
@@ -24,6 +24,7 @@
   } = $props();
 
   let card: HTMLElement | undefined = $state();
+  let lines: HTMLElement | undefined = $state();
   let input: HTMLInputElement | undefined = $state();
   let terminal = $state(false);
   /** What is checked and written here, for the question it was for. */
@@ -31,6 +32,7 @@
 
   const { title, detail } = $derived(asked(prompt, ask));
   const raw = $derived(terminal || prompt.kind === "raw");
+  const shown = $derived(prompt.kind === "raw" ? prompt.excerpt : screen);
   const own = $derived(mine.of === prompt.fingerprint ? mine : { of: prompt.fingerprint });
   const options = $derived(prompt.kind === "raw" ? [] : prompt.options);
   const multiple = $derived(prompt.kind === "multiselect");
@@ -45,6 +47,12 @@
     const at = document.activeElement;
     const free = at === document.body || !!card?.closest(".composer")?.contains(at);
     if (free && untrack(() => keys)) card?.focus();
+  });
+
+  // The row its cursor is on stays in sight.
+  $effect(() => {
+    void shown;
+    if (raw) lines?.querySelector(".cursor")?.scrollIntoView({ block: "nearest" });
   });
 
   function toggle(n: number) {
@@ -88,10 +96,15 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
 <section class="ask" bind:this={card} tabindex="-1" onkeydown={keydown} aria-label="{who} is asking">
   {#if raw}
-    <h3>{who} is asking</h3>
-    <pre>{prompt.kind === "raw" ? prompt.excerpt : screen}</pre>
+    <h3>{openMenu(shown) ? `${who} has a menu open` : `${who} is asking`}</h3>
+    <!-- Columns set wide apart for a terminal, closer. -->
+    <div class="lines" bind:this={lines}>
+      {#each shown.split("\n") as line, i (i)}
+        <div class:cursor={/^\s*[❯›→]\s/.test(line)}>{line.replace(/(\S) {3,}/g, "$1  ") || " "}</div>
+      {/each}
+    </div>
     <div class="keys">
-      {#each answerKeys as k (k.key)}
+      {#each keysFor(shown) as k (k.key)}
         <button onclick={() => onkey(k.key)}>{k.label}</button>
       {/each}
     </div>

@@ -6,7 +6,9 @@ Talk to the coding agents herdr runs without leaving the page. Off by default: a
 - **As a chat**, from the agent's own session file, read as it grows (only its last 768 KB at first): what you said on the right, its answers as Markdown with math and highlighted code. What it did on the way (tool calls, thinking, words in between) shows a line each while it works and folds to "Worked 43s · 3 steps" once done; the files it changed are listed under the answer. Claude Code (`~/.claude/projects/…/<id>.jsonl`), Codex (`~/.codex/sessions/…/rollout-…-<id>.jsonl`, found from the UUIDv7's time) and pi (the path herdr reports); other kinds, or a session whose file is not there yet, show what the terminal shows.
 - **Waiting on you**: what it asks takes the composer's place, with its options to click or press by number, a row for an answer of your own, and the command or plan it is about. Claude Code's questions (AskUserQuestion) come from its record, one after another, with a way back; permissions, plans and other agents' menus from the terminal. Show terminal, or a screen that is no such menu, gives the screen itself and keys (Enter, Esc, arrows, digits, y, n). Number keys do not answer while you have something written.
 - **The bar** says how the session is: working and for how long, needing you, or when it was done or stopped. "1 waiting" beside it is another session that needs you, a click away.
-- **Writing**: Return sends (`agent.prompt`), Shift+Return is a new line. While it works, what you send shows as queued until it takes it, and the button (or Esc) stops it.
+- **Writing**: Return sends (`agent.prompt`), Shift+Return is a new line. While it works, what you send shows as queued until it takes it, and the button (or Esc) stops it. What you wrote and did not send is kept for each session.
+- **Under the box**: its mode, switched by a click or Shift+Tab as in its terminal (for pi, its thinking level), its model, and how much of its context is in use: a share where the window is known (Codex, pi), else tokens (Claude Code, from its last reply). Read from the footer of its screen and from its record; not switched while it works or asks.
+- **Commands**: a slash lists the few a chat needs, each agent's own; any other goes as typed. One that opens a menu (`/model`) shows it in the composer's place, with the keys it takes. Claude Code's `/model x` would become the default of every session, so `/model` goes alone, to its menu, where S keeps the choice to this one. While a menu is open nothing is sent, as it would answer the menu.
 - **Other sessions** are in the switcher (the name at the top): by folder, the ones waiting on you first, filtered as you type. New session, at its top, starts one: an agent of a kind in a folder, in a new herdr workspace.
 
 Claude Code run with another config folder (`CLAUDE_CONFIG_DIR`, as account switchers do) keeps its sessions there; list such folders in Kan's `config.json` and they are looked in after `~/.claude`:
@@ -20,8 +22,8 @@ It talks to herdr's socket (`~/.config/herdr/herdr.sock`, listed in the manifest
 | Path | What |
 |---|---|
 | `src/herdr.ts` | herdr's API over `socket.request` |
-| `src/chat/` | Session files to turns, per kind: Isbell's model (`web/src/model/chat`), with its tests |
-| `src/ask/` | What an agent asks, from its record and terminal, and an answer as keys: Isbell's `claude-ask` and `terminal-prompt`, with their tests, and `answer.ts` |
+| `src/chat/` | Session files to turns, per kind: Isbell's model (`web/src/model/chat`), with its tests; also `footer.ts`, what an agent shows under its input box, `slash.ts`, its commands, and `context.ts`, its context in use |
+| `src/ask/` | What an agent asks, from its record and terminal, and an answer as keys: Isbell's `claude-ask` and `terminal-prompt`, with their tests, `answer.ts`, and `menu.ts`, a menu open in the input box's place |
 | `src/session-file.ts` | Where each kind keeps its sessions (tested) |
 | `src/follow.ts` | A file read as it grows, with Range |
 | `src/steps.ts` | A turn split into what was done on the way, the answer and the changed files (tested) |
