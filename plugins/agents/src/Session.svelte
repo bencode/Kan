@@ -2,9 +2,12 @@
   // One session as a chat, from the agent's own session file (Claude Code,
   // Codex, pi), read as it grows and told into turns (chat/, from Isbell);
   // for other kinds, or until the file is there, what its terminal shows.
-  // While it waits on the person, the question as the terminal shows it and
-  // keys to answer; then the composer, which writes to it and stops it.
+  // Below, the composer, which writes to it and stops it; while it waits on
+  // the person, what it asks in the composer's place.
   import { tick, untrack } from "svelte";
+  import { answer, readPrompt, type Reply } from "./ask/answer.ts";
+  import { openAsk } from "./ask/claude-ask.ts";
+  import Asking from "./Asking.svelte";
   import { unrecorded, type Sent } from "./chat/sent.ts";
   import { entriesOf, readsRecord, turnsOf } from "./chat/turns.ts";
   import type { ChatTurn } from "./chat/types.ts";
@@ -12,7 +15,7 @@
   import Conversation from "./Conversation.svelte";
   import { follow, type Follower } from "./follow";
   import { HerdrError, type Agent, type Herdr } from "./herdr";
-  import { answerKeys, label, target, tidy } from "./model";
+  import { label, target, tidy } from "./model";
   import { kan } from "./client";
   import { sessionFiles } from "./session-file";
   import { interrupted, unfinished, type Progress, type Stage } from "./steps";
@@ -47,7 +50,18 @@
   /** No session file to read: the terminal instead. */
   let terminal = $state(!readsRecord(first.agent));
   let screen = $state("");
+  /** What its terminal shows while it waits on the person. */
   let question = $state("");
+  /** An answer is being sent: the card stays as it was meanwhile. */
+  let answering = $state(false);
+  /** Rises as an answer begins and ends: a screen read before is of no use after. */
+  let moves = 0;
+  /** How it was just answered: herdr may still say it waits, or is done, with
+   * no question on screen. */
+  let answered = $state<Reply["kind"] | null>(null);
+  let draft = $state("");
+  /** This view is gone, and sends no more keys. */
+  let left = false;
   let sent = $state.raw<Sent[]>([]);
   /** Reading the session went wrong; the next read that goes well clears it. */
   let unread = $state("");
@@ -62,8 +76,16 @@
   const status = $derived(agent.agent_status);
   const visible = $derived(turns.slice(Math.max(0, turns.length - shown)));
   const last = $derived(turns.at(-1));
+  const ask = $derived(openAsk(turns));
+  /** What it asks. herdr does not always see that it waits (past the first of
+   * Claude Code's questions), so an open question in the record counts too,
+   * once it is on screen. */
+  const prompt = $derived.by(() => {
+    const read = question ? readPrompt(question, ask) : undefined;
+    return read?.kind === "raw" && (answered || status !== "blocked") ? undefined : read;
+  });
   const stage = $derived<Stage>(
-    status === "blocked" ? "asking" : status === "working" || unfinished(last) ? "working" : "done",
+    prompt || (status === "blocked" && !answered) ? "asking" : status === "working" || unfinished(last) || (answered && answered !== "cancel") ? "working" : "done",
   );
   const pending = $derived(unrecorded(sent, turns));
 
@@ -77,6 +99,14 @@
       stopped: interrupted(last),
     });
   });
+
+  $effect(() => {
+    if (!answered) return;
+    const timer = setTimeout(() => (answered = null), 4000);
+    return () => clearTimeout(timer);
+  });
+
+  $effect(() => () => { left = true; });
 
   let asked = false;
   $effect(() => {
@@ -133,7 +163,9 @@
         screen = tidy(await api.read(name));
       }
       // The question on screen, while the agent waits on the person.
-      question = agent.agent_status === "blocked" ? lastLines(tidy(await api.screen(name)), 24) : "";
+      const move = moves;
+      const now = agent.agent_status === "blocked" || openAsk(turns) ? await api.screen(name) : "";
+      if (!answering && move === moves) question = now;
       unread = "";
     } catch (e) {
       unread = message(e);
@@ -149,7 +181,7 @@
   // What comes in keeps the end in sight if it was. Asked before the page
   // changes, so steps opened by hand do not count as something coming in.
   $effect.pre(() => {
-    void [turns, pending, screen, question, stage];
+    void [turns, pending, screen, stage];
     if (scroller && atEnd(scroller)) tick().then(toEnd);
   });
 
@@ -200,7 +232,7 @@
   });
 
   function message(e: unknown): string {
-    if (e instanceof HerdrError && e.code === "agent_blocked") return "It is waiting on you: answer it above first.";
+    if (e instanceof HerdrError && e.code === "agent_blocked") return "It is waiting on you: answer it first.";
     return e instanceof Error ? e.message : String(e);
   }
 
@@ -227,37 +259,55 @@
     return true;
   }
 
+  const pause = (ms: number) => new Promise<void>(done => setTimeout(done, ms));
+
+  /** Answer the question shown, then wait for the screen to move on. */
+  async function reply(given: Reply) {
+    const [shownPrompt, asks] = [prompt, ask];
+    if (!shownPrompt || answering) return;
+    answering = true;
+    moves++;
+    refused = "";
+    try {
+      const io = { read: () => api.screen(name), send: (keys: string[]) => api.sendKeys(name, keys), pause, live: () => !left };
+      const outcome = await answer(io, shownPrompt, given, asks);
+      if (outcome === "changed") refused = "It asks something else by now: look again.";
+      if (outcome === "stuck") refused = "The answer did not go through: finish it with Show terminal.";
+      let now = "";
+      for (let tries = 0; tries < 4 && !left; tries++) {
+        await pause(300);
+        now = await api.screen(name);
+        if (readPrompt(now, asks)?.fingerprint !== shownPrompt.fingerprint) break;
+      }
+      answered = outcome === "sent" ? given.kind : null;
+      question = now;
+    } catch (e) {
+      refused = message(e);
+    } finally {
+      answering = false;
+      moves++;
+    }
+    read();
+  }
+
   const press = (key: string) => act(() => api.sendKeys(name, [key]));
 </script>
-
-{#snippet asking()}
-  <div class="asking">
-    <div class="head"><span class="dot-warn"></span>{names[kind] ?? label(agent)} is asking</div>
-    <pre>{question}</pre>
-    <div class="keys">
-      {#each answerKeys as k (k.key)}
-        <button onclick={() => press(k.key)}>{k.label}</button>
-      {/each}
-    </div>
-  </div>
-{/snippet}
 
 <div class="session">
   <div class="scroll" bind:this={scroller}>
     <div class="column" bind:this={column}>
       {#if terminal}
         <pre class="screen">{screen}</pre>
-        {#if question}{@render asking()}{/if}
       {:else}
         {#if turns.length > shown}
           <div class="marker"><button class="earlier" onclick={() => (shown += page)}>Show earlier</button></div>
         {:else if clipped}
           <div class="marker">Earlier turns are further back in the session file</div>
         {/if}
-        {#if !turns.length && !pending.length && !question}
+        {#if !turns.length && !pending.length && !prompt}
           <p class="empty">Nothing said yet. Write below to start.</p>
         {/if}
-        <Conversation turns={visible} {stage} asking={question ? asking : undefined} {pending} />
+        <Conversation turns={visible} {stage} {pending} />
       {/if}
     </div>
   </div>
@@ -265,8 +315,14 @@
   <div class="composer">
     {#if away}<button class="latest" onclick={toEnd}>Latest ↓</button>{/if}
     <div class="column">
-      <Composer name={label(agent)} model={last?.model} {stage} note={refused || unread} onsend={send}
-        onstop={async () => { await press("esc"); }} />
+      {#if prompt}
+        <Asking who={names[kind] ?? label(agent)} {prompt} {ask} screen={lastLines(tidy(question), 24)} busy={answering}
+          note={refused || unread} keys={!draft} onreply={reply} onkey={press} />
+      {/if}
+      <div hidden={!!prompt}>
+        <Composer name={label(agent)} model={last?.model} stage={prompt ? "asking" : stage} note={refused || unread} bind:draft onsend={send}
+          onstop={async () => { await press("esc"); }} />
+      </div>
     </div>
   </div>
 </div>

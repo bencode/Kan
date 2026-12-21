@@ -26,7 +26,7 @@ export function unfinished(turn: ChatTurn | undefined): boolean {
   if (!turn || (last && wentWrong(last))) return false;
   if (last?.kind === "tool") return !last.done;
   if (!last && turn.you?.text.startsWith("/")) return false;
-  return !!turn.you && turn.took === undefined && !turn.items.some(item => item.kind === "text");
+  return !!turn.you && turn.took === undefined && !turn.items.some(isSaid);
 }
 
 export type Told = {
@@ -38,6 +38,7 @@ export type Told = {
   files: Changed[];
 };
 
+const isSaid = (item: ChatItem) => item.kind === "text" || item.kind === "plan";
 const isStep = (item: ChatItem) => item.kind === "tool" || item.kind === "thinking";
 const wentWrong = (item: ChatItem) => item.kind === "note" && item.note !== "compacted";
 
@@ -47,10 +48,9 @@ const wentWrong = (item: ChatItem) => item.kind === "note" && item.note !== "com
 export function tell(items: ChatItem[], stage: Stage): Told {
   const last = (list: ChatItem[], is: (item: ChatItem) => boolean) => list.map(is).lastIndexOf(true);
   const settled = (item: ChatItem) => item.kind !== "tool" || item.done;
-  const isText = (item: ChatItem) => item.kind === "text";
   const shown = stage === "asking" ? items.slice(0, last(items, settled) + 1) : items;
   const end = last(shown, isStep) + 1;
-  const said = stage !== "working" && !shown.slice(end).some(isText) ? last(shown, isText) : -1;
+  const said = stage !== "working" && !shown.slice(end).some(isSaid) ? last(shown, isSaid) : -1;
   const answers = (item: ChatItem, i: number) => i >= end || i === said || wentWrong(item);
   return {
     steps: shown.filter((item, i) => !answers(item, i)),

@@ -1,6 +1,14 @@
 // A session's conversation as the agent recorded it, read into turns: what was asked, then what
 // the agent said, thought and did, in order.
 
+/** A question Claude Code's AskUserQuestion puts to the user, as its call records it. */
+export type AskQuestion = {
+  question: string
+  header: string
+  multiSelect: boolean
+  options: { label: string; description: string }[]
+}
+
 export type ToolItem = {
   kind: 'tool'
   id: string
@@ -11,6 +19,8 @@ export type ToolItem = {
   error: boolean
   /** Lines an edit added and removed. */
   edit?: { add: number; del: number }
+  /** What an AskUserQuestion call asks. */
+  questions?: AskQuestion[]
   /** Its result is in. */
   done: boolean
 }
@@ -19,6 +29,7 @@ export type ChatItem =
   | { kind: 'text'; text: string }
   | { kind: 'thinking'; text: string; ms?: number }
   | ToolItem
+  | { kind: 'plan'; text: string }
   | { kind: 'note'; note: 'interrupted' | 'failed' | 'compacted'; text?: string }
 
 /** What was asked: its words, the images sent along by path, and those sent as data URLs. */

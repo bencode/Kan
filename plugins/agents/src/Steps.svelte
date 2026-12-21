@@ -32,7 +32,7 @@
         {@const open = !!shown[key(step, i)]}
         {@const more = step.kind === "tool" ? step.output : step.kind === "thinking" ? step.text : undefined}
         <li>
-          {#if step.kind === "text"}
+          {#if step.kind === "text" || step.kind === "plan"}
             <div class="md">{@html markdown(step.text)}</div>
           {:else if step.kind === "note"}
             <p>Context compacted</p>

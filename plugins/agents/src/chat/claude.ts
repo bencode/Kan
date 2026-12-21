@@ -3,7 +3,7 @@
 
 import { standing } from './lines.ts'
 import { editOf, isObject, targetOf } from './tools.ts'
-import type { Asked, Entry } from './types.ts'
+import type { Asked, AskQuestion, Entry } from './types.ts'
 
 type Block = Record<string, unknown>
 
@@ -15,6 +15,41 @@ const blocksOf = (content: unknown): Block[] =>
       : []
 
 const text = (v: unknown) => (typeof v === 'string' ? v : '')
+
+type Plan = { text: string; written: boolean }
+
+/** The plan as it stands after a call. In plan mode it is kept in a file, and ExitPlanMode's own copy
+ * is of before what was written in the same reply, so what was written goes first. Empty where an
+ * edit does not fit: rather no plan to approve than an old one. */
+function planAfter(plan: Plan, name: string, input: unknown): Plan {
+  if (!isObject(input)) return plan
+  if (name === 'ExitPlanMode') return { text: plan.written ? plan.text : text(input.plan) || plan.text, written: false }
+  if (!/\/plans\/[^/]+\.md$/.test(text(input.file_path))) return plan
+  if (name === 'Write') return { text: text(input.content), written: true }
+  if (name !== 'Edit') return plan
+  const [from, to] = [text(input.old_string), text(input.new_string)]
+  if (!from || !plan.text.includes(from)) return { text: '', written: true }
+  const edited = input.replace_all === true ? plan.text.replaceAll(from, () => to) : plan.text.replace(from, () => to)
+  return { text: edited, written: true }
+}
+
+/** An AskUserQuestion call's questions, each with its options; none if any is malformed. */
+function questionsOf(input: unknown): AskQuestion[] | undefined {
+  const qs = isObject(input) && Array.isArray(input.questions) ? input.questions : []
+  const read = qs.flatMap((q): AskQuestion[] => {
+    const options = isObject(q) && Array.isArray(q.options) ? q.options.filter(isObject) : []
+    if (!isObject(q) || typeof q.question !== 'string' || !options.length) return []
+    return [
+      {
+        question: q.question,
+        header: text(q.header),
+        multiSelect: q.multiSelect === true,
+        options: options.map(o => ({ label: text(o.label), description: text(o.description) })),
+      },
+    ]
+  })
+  return read.length && read.length === qs.length ? read : undefined
+}
 
 /** Text Claude Code adds of its own: a task's end, reminders, a command's output. */
 const OWN =
@@ -60,6 +95,7 @@ function nodeOf(line: Record<string, unknown>) {
 
 export function claudeEntries(lines: unknown[]): Entry[] {
   let before = 0
+  let plan: Plan = { text: '', written: false }
   return standing(lines.filter(isObject), nodeOf).flatMap((line): Entry[] => {
     const at = timeOf(line)
     const was = before
@@ -123,7 +159,10 @@ export function claudeEntries(lines: unknown[]): Entry[] {
           ]
         if (b.type !== 'tool_use') return []
         const name = text(b.name)
+        plan = planAfter(plan, name, b.input)
+        if (name === 'ExitPlanMode' && plan.text.trim()) return [{ kind: 'item', at, item: { kind: 'plan', text: plan.text } }]
         const edit = editOf(name, b.input)
+        const questions = name === 'AskUserQuestion' ? questionsOf(b.input) : undefined
         return [
           {
             kind: 'item',
@@ -132,10 +171,11 @@ export function claudeEntries(lines: unknown[]): Entry[] {
               kind: 'tool',
               id: text(b.id),
               name,
-              target: targetOf(name, b.input),
+              target: questions?.[0]?.question ?? targetOf(name, b.input),
               error: false,
               done: false,
               ...(edit ? { edit } : {}),
+              ...(questions ? { questions } : {}),
             },
           },
         ]
