@@ -58,7 +58,7 @@
   let moves = 0;
   /** How it was just answered: herdr may still say it waits, or is done, with
    * no question on screen. */
-  let answered = $state<Reply["kind"] | null>(null);
+  let answered = $state.raw<{ by: Reply["kind"] } | null>(null);
   let draft = $state("");
   /** This view is gone, and sends no more keys. */
   let left = false;
@@ -85,7 +85,7 @@
     return read?.kind === "raw" && (answered || status !== "blocked") ? undefined : read;
   });
   const stage = $derived<Stage>(
-    prompt || (status === "blocked" && !answered) ? "asking" : status === "working" || unfinished(last) || (answered && answered !== "cancel") ? "working" : "done",
+    prompt || (status === "blocked" && !answered) ? "asking" : status === "working" || unfinished(last) || (answered && answered.by !== "cancel") ? "working" : "done",
   );
   const pending = $derived(unrecorded(sent, turns));
 
@@ -279,7 +279,7 @@
         now = await api.screen(name);
         if (readPrompt(now, asks)?.fingerprint !== shownPrompt.fingerprint) break;
       }
-      answered = outcome === "sent" ? given.kind : null;
+      answered = outcome === "sent" ? { by: given.kind } : null;
       question = now;
     } catch (e) {
       refused = message(e);

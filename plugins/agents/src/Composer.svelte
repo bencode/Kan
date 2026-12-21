@@ -23,8 +23,9 @@
   const working = $derived(stage === "working");
   const asking = $derived(stage === "asking");
 
-  // At first, and back from a question, which takes its place.
-  $effect(() => { if (!asking) input?.focus(); });
+  // At first, and back from a question, which takes its place; not from what
+  // the person is writing in elsewhere.
+  $effect(() => { if (!asking && document.activeElement === document.body) input?.focus(); });
   $effect(() => { if (!working) stopping = false; });
 
   async function send() {

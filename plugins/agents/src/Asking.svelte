@@ -5,7 +5,7 @@
   import { untrack } from "svelte";
   import { asked, type Reply } from "./ask/answer.ts";
   import type { ClaudeAsk } from "./ask/claude-ask.ts";
-  import type { TerminalPrompt, TerminalPromptOption } from "./ask/terminal-prompt.ts";
+  import type { TerminalPrompt, TerminalPromptMultiOption } from "./ask/terminal-prompt.ts";
   import { answerKeys } from "./model";
 
   let { who, prompt, ask, screen, busy, note, keys, onreply, onkey }: {
@@ -38,9 +38,13 @@
   const words = $derived(own.words ?? options.find(o => o.writeIn)?.typed ?? "");
   const ready = $derived(!busy && (checked.size > 0 || !!words.trim()));
 
+  // Only from the composer it replaces: number keys typed elsewhere (the
+  // switcher's search) are not answers.
   $effect(() => {
     void prompt.fingerprint;
-    if (untrack(() => keys)) card?.focus();
+    const at = document.activeElement;
+    const free = at === document.body || !!card?.closest(".composer")?.contains(at);
+    if (free && untrack(() => keys)) card?.focus();
   });
 
   function toggle(n: number) {
@@ -49,9 +53,10 @@
     mine = { ...own, checked: next };
   }
 
-  function choose(option: TerminalPromptOption) {
+  function choose(option: TerminalPromptMultiOption) {
     if (busy) return;
     if (option.writeIn) input?.focus();
+    else if (multiple && option.checked === undefined) terminal = true;
     else if (multiple) toggle(option.number);
     else onreply({ kind: "pick", n: option.number });
   }

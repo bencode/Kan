@@ -26,7 +26,7 @@ function planAfter(plan: Plan, name: string, input: unknown): Plan {
   if (name === 'ExitPlanMode') return { text: plan.written ? plan.text : text(input.plan) || plan.text, written: false }
   if (!/\/plans\/[^/]+\.md$/.test(text(input.file_path))) return plan
   if (name === 'Write') return { text: text(input.content), written: true }
-  if (name !== 'Edit') return plan
+  if (name !== 'Edit') return name === 'MultiEdit' ? { text: '', written: true } : plan
   const [from, to] = [text(input.old_string), text(input.new_string)]
   if (!from || !plan.text.includes(from)) return { text: '', written: true }
   const edited = input.replace_all === true ? plan.text.replaceAll(from, () => to) : plan.text.replace(from, () => to)
