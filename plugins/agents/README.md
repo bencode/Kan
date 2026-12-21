@@ -26,5 +26,6 @@ It talks to herdr's socket (`~/.config/herdr/herdr.sock`, listed in the manifest
 | `src/markdown.ts`, `src/math.ts` | Answers as Markdown, raw HTML escaped, links only to the web; code by highlight.js, LaTeX to MathML by temml (tested) |
 | `src/model.ts` | Which session, grouping, names, the page line (tested) |
 | `src/App.svelte` | The bar and which view |
+| `src/zoom.ts` | Cmd+Plus, Cmd+Minus and Cmd+0 with the cursor in the panel size the panel, not the page |
 | `src/Session.svelte`, `src/Conversation.svelte`, `src/Steps.svelte` | A session as a chat |
 | `src/Switcher.svelte`, `src/NewSession.svelte` | The other views |

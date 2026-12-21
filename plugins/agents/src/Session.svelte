@@ -145,17 +145,23 @@
     if (!scroller || !column) return;
     const el = scroller;
     const look = () => (away = !atEnd(el));
-    // A panel made wider or a longer draft keeps the end in sight too.
-    const sizes = new ResizeObserver(changes => {
-      if (!away && changes.some(change => change.target === el)) toEnd();
+    let width = el.clientWidth;
+    let height = el.clientHeight;
+    // A panel made wider, text made larger or a longer draft keeps the end in
+    // sight too. Such a change can scroll by itself first: not the person's.
+    const scrolled = () => { if (el.clientWidth === width && el.clientHeight === height) look(); };
+    const sizes = new ResizeObserver(() => {
+      const resized = el.clientWidth !== width || el.clientHeight !== height;
+      ({ clientWidth: width, clientHeight: height } = el);
+      if (resized && !away) toEnd();
       look();
     });
     sizes.observe(el);
     sizes.observe(column);
-    el.addEventListener("scroll", look, { passive: true });
+    el.addEventListener("scroll", scrolled, { passive: true });
     return () => {
       sizes.disconnect();
-      el.removeEventListener("scroll", look);
+      el.removeEventListener("scroll", scrolled);
     };
   });
 
