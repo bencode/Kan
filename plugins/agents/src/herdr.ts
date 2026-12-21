@@ -74,8 +74,6 @@ export function herdr(kan: Client) {
     /** Type text and Enter into the agent; refused while it is blocked. */
     prompt: (target: string, text: string) => request("agent.prompt", { target, text }),
     sendKeys: (target: string, keys: string[]) => request("agent.send_keys", { target, keys }),
-    /** Show the agent's pane in herdr. */
-    focus: (target: string) => request("agent.focus", { target }),
     /** A new herdr workspace in `cwd` running a new agent of `kind`, named
      * `name`; resolves when the agent is ready for input. */
     start: async (name: string, kind: string, cwd: string) => {

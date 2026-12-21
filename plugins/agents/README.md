@@ -6,7 +6,7 @@ Talk to the coding agents herdr runs without leaving the page. Off by default: a
 - **As a chat**, from the agent's own session file, read as it grows (only its last 768 KB at first): what you said on the right, its answers as Markdown, each tool call on one line (open it for the output), runs of three or more folded into "N steps". Claude Code (`~/.claude/projects/…/<id>.jsonl`), Codex (`~/.codex/sessions/…/rollout-…-<id>.jsonl`, found from the UUIDv7's time) and pi (the path herdr reports); other kinds, or a session whose file is not there yet, show what the terminal shows.
 - **Waiting on you**: the question as the terminal shows it, with keys to answer (Enter, Esc, arrows, digits, y, n).
 - **Writing**: Return sends (`agent.prompt`), Shift+Return is a new line.
-- **Other sessions** are in the switcher (the name at the top): by folder, the ones waiting on you first, filtered as you type. A red count says how many others wait on you. ＋ starts one: an agent of a kind in a folder, in a new herdr workspace. ↗ shows the session in herdr.
+- **Other sessions** are in the switcher (the name at the top): by folder, the ones waiting on you first, filtered as you type. A red count says how many others wait on you. New session, at its top, starts one: an agent of a kind in a folder, in a new herdr workspace.
 
 Claude Code run with another config folder (`CLAUDE_CONFIG_DIR`, as account switchers do) keeps its sessions there; list such folders in Kan's `config.json` and they are looked in after `~/.claude`:
 

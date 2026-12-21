@@ -95,10 +95,6 @@
       {#if agents?.length}<span class="caret">▾</span>{/if}
       {#if others.blocked}<span class="badge blocked" title="Other sessions waiting on you">{others.blocked}</span>{/if}
     </button>
-    {#if current && !showNew}
-      <button class="icon" onclick={() => api.focus(target(current)).catch(() => {})} title="Show it in herdr">↗</button>
-    {/if}
-    <button class="icon" onclick={() => { creating = true; switching = false; }} title="New session">＋</button>
   </header>
 
   {#if error}<p class="note error">{error}</p>{/if}
