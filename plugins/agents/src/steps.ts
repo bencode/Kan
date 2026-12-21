@@ -1,13 +1,33 @@
 // A turn told in two parts: what the agent did on the way, which folds to a
 // line, and its answer. No I/O here, so it is tested on its own
 // (test/steps.test.ts).
-import type { ChatItem, ToolItem } from "./chat/types.ts";
+import type { ChatItem, ChatTurn, ToolItem } from "./chat/types.ts";
 import { duration } from "./time.ts";
 
 export type Changed = { path: string; add: number; del: number };
 
 /** Whether the turn goes on, waits on the person, or is over. */
 export type Stage = "working" | "asking" | "done";
+
+/** Where the shown session's last turn is, for the bar: since when it goes on,
+ * or when it was over, if the record says, and whether it was cut short. */
+export type Progress = { stage: Stage; since?: number; over?: number; stopped?: boolean };
+
+export function interrupted(turn: ChatTurn | undefined): boolean {
+  const last = turn?.items.at(-1);
+  return last?.kind === "note" && last.note === "interrupted";
+}
+
+/** herdr does not always see an agent working (pi's), so its record says so
+ * too: a call still running, or a question with no end and nothing said. A
+ * command (/model) may never be answered: only herdr tells. */
+export function unfinished(turn: ChatTurn | undefined): boolean {
+  const last = turn?.items.at(-1);
+  if (!turn || (last && wentWrong(last))) return false;
+  if (last?.kind === "tool") return !last.done;
+  if (!last && turn.you?.text.startsWith("/")) return false;
+  return !!turn.you && turn.took === undefined && !turn.items.some(item => item.kind === "text");
+}
 
 export type Told = {
   /** What it did, thought and said on the way, in order. */

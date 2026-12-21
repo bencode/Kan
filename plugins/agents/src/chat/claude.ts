@@ -66,12 +66,19 @@ export function claudeEntries(lines: unknown[]): Entry[] {
     if (at) before = at
     if (line.type === 'system') {
       if (line.subtype === 'turn_duration' && typeof line.durationMs === 'number')
-        return [{ kind: 'end', took: line.durationMs }]
+        return [{ kind: 'end', took: line.durationMs, at }]
       if (line.subtype === 'compact_boundary')
         return [{ kind: 'item', at, item: { kind: 'note', note: 'compacted' } }]
       return []
     }
     if (line.isSidechain || line.isMeta || line.isCompactSummary) return []
+    if (line.type === 'attachment') {
+      // What the user sent while it worked, taken in between: recorded only here.
+      const sent = isObject(line.attachment) ? line.attachment : {}
+      if (sent.type !== 'queued_command' || sent.commandMode !== 'prompt') return []
+      const you = asked(blocksOf(sent.prompt))
+      return you && you !== 'interrupted' ? [{ kind: 'you', id: text(line.uuid) || String(at), at, you }] : []
+    }
     const message = isObject(line.message) ? line.message : {}
     const blocks = blocksOf(message.content)
     if (line.type === 'user') {

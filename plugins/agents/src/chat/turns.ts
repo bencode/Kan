@@ -51,6 +51,7 @@ export function turnsOf(entries: Entry[]): ChatTurn[] {
     } else {
       const last = turns.at(-1)
       if (last && e.took !== undefined) last.took = e.took
+      if (last && e.at) last.ended = e.at
     }
   }
   return turns

@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import { expect } from './expect.ts'
+import { editOf } from '../src/chat/tools.ts'
 import { entriesOf, turnsOf } from '../src/chat/turns.ts'
 
 const read = (kind: string, lines: unknown[]) => turnsOf(entriesOf(kind, lines))
@@ -77,7 +78,7 @@ test("Claude Code's turns: the user's words, thinking, replies and tools with th
       timestamp: at(12),
       message: { content: [{ type: 'text', text: '<task-notification>done</task-notification>' }] },
     },
-    { type: 'system', subtype: 'turn_duration', durationMs: 11_000 },
+    { type: 'system', subtype: 'turn_duration', durationMs: 11_000, timestamp: at(14) },
     {
       type: 'user',
       uuid: 'u2',
@@ -100,6 +101,7 @@ test("Claude Code's turns: the user's words, thinking, replies and tools with th
     you: { text: 'why does the outline not jump?' },
     model: 'claude-opus-5-5',
     took: 11_000,
+    ended: Date.parse(at(14)),
   })
   expect(first?.items).toEqual([
     { kind: 'thinking', text: 'slugs differ', ms: 6000 },
@@ -117,6 +119,43 @@ test("Claude Code's turns: the user's words, thinking, replies and tools with th
     { kind: 'note', note: 'interrupted' },
   ])
   expect(second?.you?.text).toBe('/model opus')
+})
+
+test('Claude Code takes what was sent while it worked as a question from there on', () => {
+  const sent = (uuid: string, prompt: unknown, commandMode = 'prompt') => ({
+    type: 'attachment',
+    uuid,
+    parentUuid: 'a1',
+    timestamp: at(3),
+    attachment: { type: 'queued_command', prompt, commandMode, origin: { kind: 'human' } },
+  })
+  const lines = [
+    { type: 'user', uuid: 'u1', timestamp: at(1), message: { content: 'look into it' } },
+    {
+      type: 'assistant',
+      uuid: 'a1',
+      parentUuid: 'u1',
+      timestamp: at(2),
+      message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }] },
+    },
+    sent('q1', 'also check the tests'),
+    sent('q2', [{ type: 'text', text: '[Image #1] this one' }]),
+    sent('q3', 'ls', 'bash'),
+    {
+      type: 'user',
+      uuid: 'r1',
+      parentUuid: 'q2',
+      timestamp: at(4),
+      message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'a.ts' }] },
+    },
+    { type: 'assistant', timestamp: at(5), message: { content: [{ type: 'text', text: 'On it.' }] } },
+  ]
+  const [first, second, third, ...rest] = read('claude', lines)
+  expect(rest).toEqual([])
+  expect(first?.items).toMatchObject([{ kind: 'tool', id: 't1', output: 'a.ts', done: true }])
+  expect(second).toMatchObject({ id: 'q1', you: { text: 'also check the tests' }, items: [] })
+  expect(third).toMatchObject({ id: 'q2', you: { text: '[Image #1] this one' } })
+  expect(third?.items).toEqual([{ kind: 'text', text: 'On it.' }])
 })
 
 test("Codex's completed items, without the instructions it is given, and how its turns ended", () => {
@@ -262,4 +301,12 @@ test("pi's messages: tools by Claude Code's names, their results, and replies th
     },
     { kind: 'note', note: 'failed', text: '503' },
   ])
+})
+
+test('an edit counts only the lines it changes, not those sent along around them', () => {
+  const edit = (old_string: string, new_string: string) => editOf('Edit', { old_string, new_string })
+  expect(edit('a\nb\nc', 'a\nB\nc')).toEqual({ add: 1, del: 1 })
+  expect(edit('a\nc', 'a\nb\nc')).toEqual({ add: 1, del: 0 })
+  expect(edit('a\na', 'a')).toEqual({ add: 0, del: 1 })
+  expect(edit('', 'a')).toEqual({ add: 1, del: 0 })
 })

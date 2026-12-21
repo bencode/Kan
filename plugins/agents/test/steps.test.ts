@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ChatItem } from "../src/chat/types.ts";
-import { stepsLabel, tell } from "../src/steps.ts";
+import type { ChatItem, ChatTurn } from "../src/chat/types.ts";
+import { stepsLabel, tell, unfinished } from "../src/steps.ts";
 
 const text = (text: string): ChatItem => ({ kind: "text", text });
 const thinking: ChatItem = { kind: "thinking", text: "hm", ms: 6000 };
@@ -47,4 +47,14 @@ test("the line the steps fold to", () => {
   assert.equal(stepsLabel([thinking, tool("a"), tool("b")], 43_000), "Worked 43s · 2 steps");
   assert.equal(stepsLabel([tool("a")]), "1 step");
   assert.equal(stepsLabel([thinking], 43_000), "Thought for 6s");
+});
+
+test("a turn goes on until it says something, ends or is cut short", () => {
+  const turn = (items: ChatItem[], took?: number, asked = "do it"): ChatTurn => ({ id: "u", at: 0, you: { text: asked, images: [], data: [] }, items, took });
+  assert.equal(unfinished(turn([])), true);
+  assert.equal(unfinished(turn([text("On it."), tool("a", { done: false })])), true);
+  assert.equal(unfinished(turn([tool("a"), text("Done.")])), false);
+  assert.equal(unfinished(turn([tool("a")], 5000)), false);
+  assert.equal(unfinished(turn([], undefined, "/model opus")), false);
+  assert.equal(unfinished(turn([tool("a"), { kind: "note", note: "interrupted" }])), false);
 });

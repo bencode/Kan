@@ -131,16 +131,17 @@ export function codexEntries(lines: unknown[]): Entry[] {
         typeof p.completed_at_ms === 'number' ? p.completed_at_ms : Date.parse(text(line.timestamp)) || 0
       return completed(p.item, at)
     }
+    const at = Date.parse(text(line.timestamp)) || 0
     const took = typeof p.duration_ms === 'number' ? { took: p.duration_ms } : {}
-    if (p.type === 'task_complete') return [{ kind: 'end', ...took }]
+    if (p.type === 'task_complete') return [{ kind: 'end', at, ...took }]
     if (p.type === 'turn_aborted')
       return [
         {
           kind: 'item',
-          at: Date.parse(text(line.timestamp)) || 0,
+          at,
           item: { kind: 'note', note: 'interrupted' },
         },
-        { kind: 'end', ...took },
+        { kind: 'end', at, ...took },
       ]
     return []
   })
