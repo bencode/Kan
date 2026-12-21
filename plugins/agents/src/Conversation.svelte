@@ -4,27 +4,31 @@
 </script>
 
 <script lang="ts">
-  // A session's conversation as a chat (after Isbell's conversation): what
-  // was asked on the right, what the agent said and did under it, the day
-  // between turns on different days; the last turn shows the agent at work,
-  // or that it asks. What was just sent shows after it until the record has it.
+  // A session's conversation as a chat: what was asked on the right; under it
+  // what the agent did, folded to a line once done, its answer, and the files
+  // it changed; the day between turns on different days. The last turn shows
+  // the agent at work, or that it asks. What was just sent shows after it
+  // until the record has it.
   import type { Snippet } from "svelte";
-  import { modelName } from "./chat/tools.ts";
-  import type { ChatTurn } from "./chat/types.ts";
-  import Items from "./Items.svelte";
-  import { clock, day, duration } from "./time";
+  import type { ChatItem, ChatTurn } from "./chat/types.ts";
+  import { markdown } from "./markdown";
+  import { project } from "./model";
+  import { tell, type Stage } from "./steps";
+  import Steps from "./Steps.svelte";
+  import { clock, day } from "./time";
 
-  let { turns, name, working, asking, pending }: {
+  let { turns, stage, asking, pending }: {
     turns: ChatTurn[];
-    /** The agent's name as people say it: Claude, Codex, pi. */
-    name: string;
-    working: boolean;
-    /** That the agent asks, under its last turn. */
+    /** Where the last turn is. */
+    stage: Stage;
+    /** What the agent asks, under its last turn, once it is read. */
     asking?: Snippet;
     pending: Pending[];
   } = $props();
 
   let copied = $state<string | null>(null);
+
+  const notes = { interrupted: "Interrupted", failed: "Failed", compacted: "Context compacted" };
 
   function newDay(i: number): boolean {
     const turn = turns[i];
@@ -32,26 +36,36 @@
     return turn.at > 0 && new Date(turn.at).toDateString() !== new Date(before).toDateString();
   }
 
-  function when(turn: ChatTurn): string {
-    return [turn.at ? clock(turn.at) : "", turn.took ? `took ${duration(turn.took)}` : ""].filter(Boolean).join(" · ");
+  function said(answer: ChatItem[]): string {
+    return answer.flatMap(item => (item.kind === "text" ? [item.text] : [])).join("\n\n");
   }
 
-  function said(turn: ChatTurn): string {
-    return turn.items.flatMap(item => (item.kind === "text" ? [item.text] : [])).join("\n\n");
+  async function copy(id: string, answer: ChatItem[]) {
+    await navigator.clipboard.writeText(said(answer));
+    copied = id;
+    setTimeout(() => { if (copied === id) copied = null; }, 1500);
   }
 
-  async function copy(turn: ChatTurn) {
-    await navigator.clipboard.writeText(said(turn));
-    copied = turn.id;
-    setTimeout(() => { if (copied === turn.id) copied = null; }, 1500);
+  /** The Copy button of each code block, which comes with the Markdown. */
+  function copyCode(node: HTMLElement) {
+    const onclick = async (event: MouseEvent) => {
+      const button = event.target instanceof Element ? event.target.closest(".code > button") : null;
+      if (!button) return;
+      await navigator.clipboard.writeText(button.parentElement?.querySelector("code")?.textContent ?? "");
+      button.textContent = "Copied";
+      setTimeout(() => (button.textContent = "Copy"), 1500);
+    };
+    node.addEventListener("click", onclick);
+    return () => node.removeEventListener("click", onclick);
   }
 </script>
 
-<div class="conversation">
+<div class="conversation" {@attach copyCode}>
   {#each turns as turn, i (turn.id)}
-    {@const last = i === turns.length - 1}
+    {@const at = i === turns.length - 1 ? stage : "done"}
+    {@const { steps, answer, files } = tell(turn.items, at)}
     {#if newDay(i)}
-      <div class="day">{day(turn.at)} {clock(turn.at)}</div>
+      <div class="day">{day(turn.at)}</div>
     {/if}
     <section class="turn">
       {#if turn.you?.text.trim()}
@@ -60,23 +74,29 @@
           {#if turn.at}<span class="stamp">{clock(turn.at)}</span>{/if}
         </div>
       {/if}
-      {#if turn.items.length || (last && (working || asking))}
-        <div class="reply">
-          <div class="who">
-            <span class="badge" aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>
-            <b>{name}</b>
-            {#if turn.model}<span>{modelName(turn.model)}</span>{/if}
-          </div>
-          <Items items={turn.items} working={last && working} />
-          {#if last && asking}{@render asking()}{/if}
-          {#if last && working}
-            <p class="working"><span class="pulse"></span>Working</p>
-          {:else if !(last && asking) && (when(turn) || said(turn))}
-            <div class="foot">
-              {#if when(turn)}<span>{when(turn)}</span>{/if}
-              {#if said(turn)}<button onclick={() => copy(turn)}>{copied === turn.id ? "Copied" : "Copy"}</button>{/if}
-            </div>
-          {/if}
+      {#if steps.length}<Steps {steps} done={at === "done"} took={turn.took} />{/if}
+      {#each answer as item, n (n)}
+        {#if item.kind === "text"}
+          <div class="md">{@html markdown(item.text)}</div>
+        {:else if item.kind === "note"}
+          <p class="note-line" class:danger={item.note === "failed"}>{notes[item.note]}{item.text ? ` · ${item.text}` : ""}</p>
+        {/if}
+      {/each}
+      {#if files.length && at === "done"}
+        <div class="files">
+          {#each files as file (file.path)}
+            <span class="file" title={file.path}>{project(file.path)} <span class="add">+{file.add}</span> <span class="del">−{file.del}</span></span>
+          {/each}
+        </div>
+      {/if}
+      {#if at === "asking"}
+        {@render asking?.()}
+      {:else if at === "working"}
+        <p class="working"><span class="pulse"></span>Working</p>
+      {:else if said(answer)}
+        <div class="foot">
+          <button onclick={() => copy(turn.id, answer)}>{copied === turn.id ? "Copied" : "Copy"}</button>
+          {#if turn.at && turn.took !== undefined}<span>{clock(turn.at + turn.took)}</span>{/if}
         </div>
       {/if}
     </section>

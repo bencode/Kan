@@ -1,5 +1,8 @@
+@import "temml/dist/Temml-Local.css";
+
 /* Kan's page colours, light and dark, named as in Isbell's chat (raised for
-   cards, faint for what is said about something, ask for an agent asking). */
+   cards, faint for what is said about something, ask for an agent asking,
+   c- for code). */
 :root {
   --bg: #fff; --raised: #faf9f7; --raised-2: #f1efeb; --line: #e6e3dd; --line-strong: #d3cfc6;
   --text: #1d1d1f; --muted: #4a4a4f; --faint: #86868b;
@@ -7,6 +10,7 @@
   --ok: #188038; --warn: #b06000; --danger: #c5221f;
   --ask: #fdf5e4; --ask-line: #e2c27e;
   --hover: rgba(0, 0, 0, .05); --idle: #b0b4b8;
+  --c-keyword: #8a3ffc; --c-name: #0b62c4; --c-number: #b0461d; --c-string: #1c7a3d;
   --mono: ui-monospace, "SF Mono", Menlo, monospace;
 }
 @media (prefers-color-scheme: dark) {
@@ -17,6 +21,7 @@
     --ok: #81c995; --warn: #e6b45e; --danger: #f28b82;
     --ask: #2a2418; --ask-line: #6a5426;
     --hover: rgba(255, 255, 255, .07); --idle: #6b6f73;
+    --c-keyword: #c9a4ff; --c-name: #8ab4f8; --c-number: #f2a98a; --c-string: #8fd19e;
   }
 }
 * { box-sizing: border-box }
@@ -73,7 +78,8 @@ button { font: inherit; color: inherit; cursor: default }
 
 /* A session */
 .session { display: flex; flex-direction: column; flex: 1; min-height: 0 }
-.scroll { flex: 1; min-height: 0; overflow: auto; padding: 16px 14px 8px }
+.scroll { flex: 1; min-height: 0; overflow: auto; padding: 16px 0 8px; font-size: 14px }
+.column { padding: 0 16px }
 .empty { margin: 24px 0; text-align: center; color: var(--faint) }
 .marker { display: flex; align-items: center; gap: 10px; margin: 0 0 18px; font-size: 12px; color: var(--faint) }
 .marker::before, .marker::after { content: ""; flex: 1; border-top: 1px solid var(--line) }
@@ -83,80 +89,88 @@ button { font: inherit; color: inherit; cursor: default }
 .screen { margin: 0; font: 11.5px/1.4 var(--mono); white-space: pre-wrap; word-break: break-word }
 
 /* Turns */
-.conversation { display: flex; flex-direction: column }
-.day { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; font-size: 11.5px; color: var(--faint) }
-.day::before, .day::after { content: ""; flex: 1; border-top: 1px dashed var(--line) }
-.turn { display: flex; flex-direction: column; gap: 10px; margin-bottom: 26px }
-.you { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; align-self: flex-end; max-width: 88% }
-.you .bubble { padding: 9px 13px; border-radius: 14px 14px 4px 14px; background: var(--accent-soft);
-  white-space: pre-wrap; word-break: break-word; max-height: 18em; overflow: auto }
-.stamp { font: 11px var(--mono); color: var(--faint); opacity: 0; transition: opacity .15s }
+.day { margin-bottom: 14px; font-size: 12px; text-align: center; color: var(--faint) }
+.turn { display: flex; flex-direction: column; gap: 14px; margin-bottom: 30px }
+.you { position: relative; align-self: flex-end; max-width: 86% }
+.you .bubble { padding: 8px 13px; border-radius: 14px 14px 4px 14px; background: var(--accent-soft);
+  white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18em; overflow: auto }
+.stamp { position: absolute; top: 100%; right: 2px; font-size: 11px; line-height: 14px; white-space: nowrap; color: var(--faint);
+  opacity: 0; transition: opacity .15s }
 .you:hover .stamp, .stamp.shown { opacity: 1 }
-.reply { display: flex; flex-direction: column; gap: 10px; min-width: 0 }
-.who { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--faint) }
-.who b { font-size: 12.5px; font-weight: 600; color: var(--text) }
-.who .badge { display: grid; place-items: center; width: 18px; height: 18px; border: 1px solid var(--line);
-  border-radius: 5px; background: var(--raised-2); font: 600 10px var(--mono); color: var(--muted) }
 .working { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 12.5px; font-weight: 500; color: var(--accent) }
 .working .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite }
-.foot { display: flex; align-items: center; gap: 8px; font: 11px var(--mono); color: var(--faint); opacity: 0; transition: opacity .15s }
-.reply:hover .foot, .foot:focus-within { opacity: 1 }
-.foot button { padding: 2px 6px; border: 0; border-radius: 5px; background: none; color: var(--faint);
-  font: 11.5px -apple-system, BlinkMacSystemFont, sans-serif }
-.foot button:hover { background: var(--hover); color: var(--text) }
-
-/* What the agent did */
-.fold { display: flex; align-items: center; gap: 7px; align-self: flex-start; max-width: 100%; margin-left: -2px;
-  padding: 3px 6px 3px 2px; border: 0; border-radius: 6px; background: none; font-size: 12.5px; color: var(--faint);
-  text-align: left }
-.fold:hover { background: var(--hover); color: var(--muted) }
-.chevron { display: inline-block; flex: none; width: 10px; text-align: center; transition: transform .12s }
-.chevron.open { transform: rotate(90deg) }
-.chevron.hidden { visibility: hidden }
-.counts { display: flex; flex-wrap: wrap; gap: 6px; font: 11.5px var(--mono); color: var(--muted) }
-.thinking { margin: 0; padding: 2px 0 2px 12px; border-left: 2px solid var(--line); font-size: 13px;
-  line-height: 1.65; white-space: pre-wrap; color: var(--muted); font-style: italic }
 .note-line { margin: 0; font-size: 12.5px; color: var(--faint) }
 .note-line.danger { color: var(--danger) }
+.files { display: flex; flex-wrap: wrap; gap: 6px }
+.file { padding: 2px 9px; border: 1px solid var(--line); border-radius: 7px; font: 12px/1.6 var(--mono); overflow-wrap: anywhere }
+.add { color: var(--ok) }
+.del { color: var(--danger) }
+.foot { display: flex; align-items: center; gap: 6px; margin: -4px 0 0 -7px; font-size: 12px; color: var(--faint) }
+.foot button { padding: 1px 7px; border: 0; border-radius: 5px; background: none }
+.foot button:hover { background: var(--hover); color: var(--text) }
 
-.tools { overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--raised) }
-.tool + .tool { border-top: 1px solid var(--line) }
-.tool .row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 10px; border: 0; background: none;
-  font-size: 12.5px; text-align: left; line-height: 1.4 }
-.tool .row:not(:disabled):hover { background: var(--hover) }
-.tool .row .chevron { color: var(--faint) }
-.tool .name { flex: none; min-width: 44px; color: var(--muted) }
-.tool .name.error { color: var(--danger) }
-.tool .target { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 12px var(--mono) }
-.tool .edit { flex: none; font: 11.5px var(--mono) }
-.tool .add { color: var(--ok) }
-.tool .del, .tool .failed { color: var(--danger) }
-.tool .failed { flex: none; font: 11px var(--mono) }
-.spinner { flex: none; width: 11px; height: 11px; border: 1.5px solid color-mix(in srgb, var(--accent) 30%, transparent);
+/* What the agent did on the way */
+.steps { min-width: 0; font-size: 12.5px; color: var(--muted) }
+.fold, .step { display: flex; align-items: center; gap: 7px; max-width: 100%; margin-left: -6px; padding: 2px 8px 2px 6px;
+  border: 0; border-radius: 6px; background: none; text-align: left }
+.fold { color: var(--faint) }
+.step { width: calc(100% + 6px) }
+.fold:hover, .step:not(:disabled):hover { background: var(--hover); color: var(--text) }
+.step:disabled { color: inherit }
+.chevron { flex: none; width: 10px; text-align: center; color: var(--faint); transition: transform .12s }
+.chevron.open { transform: rotate(90deg) }
+.chevron.hidden { visibility: hidden }
+.steps ol { margin: 4px 0 0; padding: 0; list-style: none }
+.steps li > p, .steps li > .md { margin: 5px 0 5px 17px; font-size: 13px }
+.steps .name { flex: none; min-width: 40px }
+.steps .target { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 12px var(--mono);
+  color: var(--text) }
+.steps .edit, .steps .failed { flex: none; font: 11.5px var(--mono) }
+.steps .failed { color: var(--danger) }
+.spinner { flex: none; width: 10px; height: 10px; border: 1.5px solid color-mix(in srgb, var(--accent) 28%, transparent);
   border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite }
 @keyframes spin { to { transform: rotate(360deg) } }
-.tool pre { margin: 0; max-height: 240px; overflow: auto; padding: 8px 12px 8px 30px; border-top: 1px solid var(--line);
-  background: var(--raised-2); font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; color: var(--muted) }
+.steps li > pre { margin: 3px 0 7px 17px; max-height: 240px; overflow: auto; padding: 8px 12px; border-radius: 8px;
+  background: var(--raised); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere }
+.steps li > pre.thinking { font: inherit; line-height: 1.65 }
 
 /* Markdown answers */
-.md { min-width: 0; word-break: break-word; line-height: 1.65 }
+.md { min-width: 0; overflow-wrap: anywhere; line-height: 1.75 }
 .md > :first-child { margin-top: 0 }
 .md > :last-child { margin-bottom: 0 }
-.md p, .md ul, .md ol, .md pre, .md table, .md blockquote { margin: 0 0 10px }
-.md ul, .md ol { padding-left: 20px }
-.md li + li { margin-top: 2px }
-.md h1, .md h2, .md h3, .md h4 { margin: 16px 0 6px; font-size: 14px; font-weight: 600; line-height: 1.4 }
-.md h1 { font-size: 15.5px }
-.md code { padding: 1px 5px; border-radius: 4px; background: var(--raised-2); font: 12px var(--mono) }
-.md pre { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); overflow: auto }
-.md pre code { padding: 0; background: none; font-size: 12px; line-height: 1.5 }
+.md p, .md ul, .md ol, .md blockquote { margin: 0 0 12px }
+.md ul { padding-left: 20px }
+.md ol { padding-left: 27px }
+.md li + li { margin-top: 3px }
+.md li > ul, .md li > ol { margin: 3px 0 0 }
+.md :is(h1, h2, h3, h4, h5, h6) { margin: 20px 0 6px; font-size: 14px; font-weight: 650; line-height: 1.45 }
+.md :is(h1, h2) { font-size: 15.5px }
+.md :not(pre) > code { padding: 1px 5px; border-radius: 4px; background: var(--raised-2); font: .9em var(--mono) }
 .md a { color: var(--accent); text-decoration: none }
 .md a:hover { text-decoration: underline }
 .md blockquote { padding-left: 12px; border-left: 3px solid var(--line); color: var(--muted) }
-.md table { border-collapse: collapse; font-size: 12.5px; display: block; overflow: auto }
-.md th, .md td { padding: 4px 9px; border: 1px solid var(--line); text-align: left }
-.md th { background: var(--raised) }
-.md hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0 }
+.md table { display: block; max-width: 100%; margin: 4px 0 14px; border-collapse: collapse; overflow: auto; font-size: 13px;
+  overflow-wrap: break-word }
+.md th, .md td { min-width: 4em; padding: 6px 14px 6px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top }
+.md th { font-weight: 600; color: var(--muted) }
+.md hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0 }
+.md .math { display: block; margin: 12px 0 16px; padding: 2px 0; overflow: auto hidden; overflow-wrap: normal }
+.md math { font-size: 1.1em; max-width: 100%; overflow: auto hidden }
+
+.code { position: relative; margin: 4px 0 14px; border-radius: 8px; background: var(--raised) }
+.code pre { margin: 0; padding: 12px 14px; overflow: auto; font: 12.5px/1.6 var(--mono); overflow-wrap: normal }
+.code code { font: inherit }
+.code > button { position: absolute; top: 6px; right: 6px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--bg); font-size: 11.5px; color: var(--muted); opacity: 0;
+  user-select: none }
+.code:hover > button, .code > button:focus-visible { opacity: 1 }
+.code > button:hover { color: var(--text) }
+.hljs-keyword, .hljs-literal, .hljs-selector-tag, .hljs-meta { color: var(--c-keyword) }
+.hljs-title, .hljs-attr, .hljs-attribute, .hljs-name, .hljs-section, .hljs-built_in, .hljs-type { color: var(--c-name) }
+.hljs-number, .hljs-symbol, .hljs-variable { color: var(--c-number) }
+.hljs-string, .hljs-regexp, .hljs-addition { color: var(--c-string) }
+.hljs-comment, .hljs-quote { color: var(--faint) }
+.hljs-deletion { color: var(--danger) }
 
 /* The agent asks */
 .asking { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid var(--ask-line);
@@ -171,13 +185,20 @@ button { font: inherit; color: inherit; cursor: default }
 .keys button:hover { border-color: var(--accent); color: var(--accent) }
 
 /* Writing to it */
-.composer { padding: 8px 10px 10px; border-top: 1px solid var(--line) }
+.composer { position: relative; padding: 8px 0 10px; border-top: 1px solid var(--line) }
+.composer .column { padding: 0 12px }
+.composer .note { padding: 0 2px 8px }
+.latest { position: absolute; left: 50%; bottom: calc(100% + 12px); transform: translateX(-50%); padding: 3px 13px;
+  border: 1px solid var(--line); border-radius: 99px; background: var(--bg); box-shadow: 0 4px 14px rgba(0, 0, 0, .12);
+  font-size: 12.5px; font-weight: 500; color: var(--accent) }
+.latest:hover { background: var(--raised) }
 textarea { display: block; width: 100%; resize: none; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px;
   background: var(--bg); color: var(--text); font: inherit; line-height: 1.5; outline: none; field-sizing: content;
   min-height: 3.2em; max-height: 14em }
 textarea:focus { border-color: var(--accent) }
 .actions { display: flex; align-items: center; gap: 8px; margin-top: 6px }
-.actions .hint { margin-left: auto }
+.actions .hint { margin-left: auto; white-space: nowrap }
+.model { min-width: 0; padding-left: 2px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--faint) }
 
 /* Starting one */
 .new { padding: 16px 14px; display: flex; flex-direction: column; gap: 6px; line-height: 1.4 }
@@ -192,3 +213,5 @@ textarea:focus { border-color: var(--accent) }
 .new .actions { margin-top: 10px; justify-content: space-between }
 .new .hint { margin: 4px 0 0 }
 .new .note { padding: 4px 0 }
+
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important } }
