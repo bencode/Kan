@@ -35,9 +35,10 @@ final class Downloads: NSObject, KanDownloadDelegate {
   /// Newest first.
   private(set) var entries: [Entry] = []
   /// Tabs a page opened only to download (window.open of a file), by
-  /// download: each closes when its download ends, as Chrome closes them.
+  /// download, with the address each had then: it closes when its download
+  /// ends, as Chrome closes them, unless the person has gone elsewhere in it.
   /// Not sooner: CEF reports a download through its tab's browser.
-  private var closing: [UInt32: Tab] = [:]
+  private var closing: [UInt32: (tab: Tab, url: String)] = [:]
 
   init(windows: Windows) {
     self.windows = windows
@@ -67,6 +68,8 @@ final class Downloads: NSObject, KanDownloadDelegate {
   // MARK: KanDownloadDelegate
 
   func browser(_ browser: KanBrowser, pathFor download: KanDownload) -> String? {
+    // Chromium asks again when it resumes one by itself: it goes on in its file.
+    if let known = entries.first(where: { $0.id == download.identifier }) { return known.path }
     let found = locate(browser)
     let path = freePath(for: download.suggestedName)
     entries.insert(Entry(id: download.identifier, url: download.url, path: path, tab: found?.tab.id,
@@ -75,7 +78,7 @@ final class Downloads: NSObject, KanDownloadDelegate {
     window?.showDownload(entries[0])
     // It never showed a page of its own.
     if let found, found.tab.opener != nil, found.tab.visitURL == nil, !browser.canGoBack {
-      closing[download.identifier] = found.tab
+      closing[download.identifier] = (found.tab, browser.url)
     }
     return path
   }
@@ -96,7 +99,7 @@ final class Downloads: NSObject, KanDownloadDelegate {
                                                    object: entry.path)
     }
     windows.all.forEach { $0.updateDownload(entry) }
-    if entry.state != .inProgress, let tab = closing.removeValue(forKey: entry.id) {
+    if entry.state != .inProgress, let (tab, url) = closing.removeValue(forKey: entry.id), tab.browser.url == url {
       windows.owner(of: tab)?.close(tab: tab, remember: false)
     }
   }
