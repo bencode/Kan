@@ -1,4 +1,5 @@
 import AppKit
+import CEFBridge
 
 /// The address field. Shows a quiet "host + path" form while idle and the full
 /// URL while editing, as Safari and Chrome do. While typing it completes
@@ -25,8 +26,14 @@ final class AddressBar: FillView, NSTextFieldDelegate {
   /// Shown while the page is not at the default zoom, as in Chrome.
   private(set) lazy var zoomIcon = IconButton(symbol: "plus.magnifyingglass", label: "Zoom", pointSize: 12,
                                               target: self, action: #selector(zoomIconClicked))
+  /// The microphone icon was clicked.
+  var onMicrophoneIcon: () -> Void = {}
+  /// Shown while the page asks for the microphone, or its site has an answer.
+  private(set) lazy var microphoneIcon = IconButton(symbol: "mic", label: "Microphone", pointSize: 12,
+                                                    target: self, action: #selector(microphoneIconClicked))
+  private lazy var icons = NSStackView(views: [microphoneIcon, zoomIcon])
   private var fieldTrailing: NSLayoutConstraint!
-  private var fieldBeforeZoom: NSLayoutConstraint!
+  private var fieldBeforeIcons: NSLayoutConstraint!
   private var url = ""
   private var editing = false
 
@@ -52,16 +59,18 @@ final class AddressBar: FillView, NSTextFieldDelegate {
     popup.onChoose = { [weak self] row in self?.accept(row) }
 
     zoomIcon.isHidden = true
-    for view in [lock, field, zoomIcon] as [NSView] {
+    microphoneIcon.isHidden = true
+    icons.spacing = 0
+    for view in [lock, field, icons] as [NSView] {
       view.translatesAutoresizingMaskIntoConstraints = false
       addSubview(view)
     }
     fieldTrailing = field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10)
-    fieldBeforeZoom = field.trailingAnchor.constraint(equalTo: zoomIcon.leadingAnchor, constant: -2)
+    fieldBeforeIcons = field.trailingAnchor.constraint(equalTo: icons.leadingAnchor, constant: -2)
     NSLayoutConstraint.activate([
       fieldTrailing,
-      zoomIcon.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
-      zoomIcon.centerYAnchor.constraint(equalTo: centerYAnchor),
+      icons.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+      icons.centerYAnchor.constraint(equalTo: centerYAnchor),
       lock.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 11),
       lock.centerYAnchor.constraint(equalTo: centerYAnchor),
       lock.widthAnchor.constraint(equalToConstant: 12),
@@ -84,14 +93,31 @@ final class AddressBar: FillView, NSTextFieldDelegate {
   /// Show the zoom icon for a non-default zoom (nil hides it).
   func showZoom(percent: Int?) {
     zoomIcon.isHidden = percent == nil
-    fieldTrailing.isActive = percent == nil
-    fieldBeforeZoom.isActive = percent != nil
+    makeRoomForIcons()
     guard let percent else { return }
     zoomIcon.setSymbol(percent > 100 ? "plus.magnifyingglass" : "minus.magnifyingglass",
                        label: "Zoom: \(percent)%", pointSize: 12)
   }
 
+  /// Show the microphone icon for what the site may do (nil hides it).
+  func showMicrophone(_ permission: KanPermission?) {
+    microphoneIcon.isHidden = permission == nil
+    makeRoomForIcons()
+    guard let permission else { return }
+    let blocked = permission == .block
+    microphoneIcon.setSymbol(blocked ? "mic.slash" : "mic",
+                             label: blocked ? "Microphone: not allowed" : "Microphone", pointSize: 12)
+  }
+
+  private func makeRoomForIcons() {
+    let none = zoomIcon.isHidden && microphoneIcon.isHidden
+    // Off before on: both at once conflict.
+    (none ? fieldBeforeIcons : fieldTrailing).isActive = false
+    (none ? fieldTrailing : fieldBeforeIcons).isActive = true
+  }
+
   @objc private func zoomIconClicked() { onZoomIcon() }
+  @objc private func microphoneIconClicked() { onMicrophoneIcon() }
 
   func show(url: String) {
     self.url = url

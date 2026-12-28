@@ -135,6 +135,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
                                             target: self, action: #selector(panelClicked))
   private let address = AddressBar()
   private let zoomBubble = ZoomBubble()
+  private let microphoneBubble = MicrophoneBubble()
   private let downloadBubble = DownloadBubble()
   private let groupEditor = GroupEditorBubble()
   private let tabSearch = TabSearchPanel()
@@ -264,6 +265,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
       self?.run("page.zoom", ["zoom": step == .in ? "in" : step == .out ? "out" : "reset"])
     }
     zoomBubble.onClose = { [weak self] in self?.updateToolbar() }
+    address.onMicrophoneIcon = { [weak self] in self?.showMicrophoneBubble() }
+    microphoneBubble.onAnswer = { [weak self] in self?.activeTab?.browser.answerMicrophone($0) }
+    microphoneBubble.onChange = { [weak self] in self?.activeTab?.browser.microphonePermission = $0 }
 
     crashedView.onReload = { [weak self] in self?.run("page.reload", [:]) }
     unresponsiveBar.onWait = { [weak self] in self?.run("page.wait", [:]) }
@@ -436,6 +440,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   func windowDidBecomeKey(_ notification: Notification) {
     alignTrafficLights()
     windows.use(self)
+    // A page may have asked while the window was in the Dock.
+    if let browser = activeTab?.browser { updateMicrophone(browser) }
   }
 
   /// The close button and Close Window.
@@ -710,6 +716,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     if zoomBubble.isShown {
       zoomBubble.update(percent: browser.zoomPercent, canZoomIn: browser.canZoom(.in), canZoomOut: browser.canZoom(.out))
     }
+    updateMicrophone(browser)
     window?.title = activeTab?.displayTitle ?? "Kan"
     devTools.setWindowTitle(activeTab?.displayTitle ?? "")
   }
@@ -1228,6 +1235,30 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     address.layoutSubtreeIfNeeded()
     zoomBubble.show(percent: browser.zoomPercent, canZoomIn: browser.canZoom(.in),
                     canZoomOut: browser.canZoom(.out), relativeTo: address.zoomIcon, autoClose: autoClose)
+  }
+
+  // MARK: Microphone
+
+  /// The icon and bubble follow the shown tab. A page asking in a tab behind
+  /// waits until that tab is shown; leaving the tab answers nothing.
+  private func updateMicrophone(_ browser: KanBrowser) {
+    let request = browser.microphoneRequest, permission = browser.microphonePermission
+    microphoneBubble.keep(request: request, site: browser.microphoneSite)
+    address.showMicrophone(request == nil && permission == .ask ? nil : permission)
+    guard let request, window?.isVisible == true else { return }
+    address.layoutSubtreeIfNeeded()
+    microphoneBubble.ask(site: request, relativeTo: address.microphoneIcon)
+  }
+
+  private func showMicrophoneBubble() {
+    guard let browser = activeTab?.browser, browser.microphoneRequest == nil,
+          let site = browser.microphoneSite else { return }
+    microphoneBubble.change(site: site, permission: browser.microphonePermission, relativeTo: address.microphoneIcon)
+  }
+
+  /// Tabs only: the side panel and DevTools have this delegate too.
+  func browserMayUseMicrophone(_ browser: KanBrowser) -> Bool {
+    tabs.contains { $0.browser === browser }
   }
 
   /// A download started from this window: the bubble shows it.
