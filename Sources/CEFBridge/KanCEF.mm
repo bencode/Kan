@@ -489,6 +489,12 @@ class KanClient : public CefClient,
     [owner_ failInPageCalls];
     [owner_ settleMicrophone:NO];  // the page that asked is gone
   }
+  void OnLoadError(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, ErrorCode error,
+                   const CefString &error_text, const CefString &failed_url) override {
+    // An error page took the page's place, without OnLoadStart. A download
+    // or a stopped load (aborted) leaves the page there.
+    if (frame->IsMain() && error != ERR_ABORTED) [owner_ settleMicrophone:NO];
+  }
   void OnLoadingStateChange(CefRefPtr<CefBrowser> browser, bool isLoading, bool canGoBack,
                             bool canGoForward) override {
     [owner_ updateLoading:isLoading back:canGoBack forward:canGoForward];
@@ -886,9 +892,11 @@ class KanFaviconCallback : public CefDownloadImageCallback {
 - (void)answerMicrophone:(KanPermission)answer {
   if (!_microphoneRequest) return;
   // Only the page that asked: not one that took its place meanwhile.
-  if (![_microphoneRequest isEqualToString:self.microphoneSite]) answer = KanPermissionAsk;
-  if (answer != KanPermissionAsk) self.microphonePermission = answer;
-  [self settleMicrophone:answer == KanPermissionAllow];
+  if (answer == KanPermissionAsk || ![_microphoneRequest isEqualToString:self.microphoneSite]) {
+    [self settleMicrophone:NO];
+  } else {
+    self.microphonePermission = answer;  // settles this request too
+  }
 }
 
 - (NSString *)microphoneSite {
@@ -916,6 +924,14 @@ class KanFaviconCallback : public CefDownloadImageCallback {
       permission == KanPermissionAllow   ? CEF_CONTENT_SETTING_VALUE_ALLOW
       : permission == KanPermissionBlock ? CEF_CONTENT_SETTING_VALUE_BLOCK
                                          : CEF_CONTENT_SETTING_VALUE_DEFAULT);
+  // The site has its answer: so have its pages waiting in any tab.
+  if (permission != KanPermissionAsk) {
+    for (KanBrowser *browser in g_browsers.allObjects) {
+      if ([browser.microphoneRequest isEqualToString:site]) {
+        [browser settleMicrophone:permission == KanPermissionAllow];
+      }
+    }
+  }
   [self.delegate browserDidChangeState:self];
 }
 

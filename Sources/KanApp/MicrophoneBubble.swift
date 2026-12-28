@@ -31,6 +31,7 @@ final class MicrophoneBubble: NSObject {
   func ask(site: String, relativeTo anchor: NSView) {
     guard showing != .request(site) || !popover.isShown else { return }
     let close = IconButton(symbol: "xmark", label: "Close", pointSize: 11, target: self, action: #selector(closeClicked))
+    close.refusesFirstResponder = true
     let title = NSStackView(views: [Self.title("\(Self.name(site)) wants to use your microphone"), close])
     title.alignment = .top
     // The empty view takes the spare width, so the buttons sit at the right.
@@ -41,6 +42,10 @@ final class MicrophoneBubble: NSObject {
     escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak anchor] event in
       guard let self, event.keyCode == 53, let window = anchor?.window,
             event.window === window || event.window?.parent === window else { return event }
+      // Escape first ends what is being typed: an address, or an input
+      // method's candidates.
+      let focused = window.firstResponder
+      if focused is NSTextView || (focused as? NSTextInputClient)?.hasMarkedText() == true { return event }
       self.onAnswer(.ask)
       return nil
     }

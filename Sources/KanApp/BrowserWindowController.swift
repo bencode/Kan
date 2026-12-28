@@ -573,6 +573,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   private func dismiss(closing views: [NSView] = [], creating: [KanBrowser] = []) {
     let views = views + [sidePanel.browser?.view].compactMap { $0 }
     activeTime.stop()
+    microphoneBubble.hide()
     sidePanel.close()
     devTools.setShown(false)  // DevTools in a separate window go with it
     windows.remove(self)
