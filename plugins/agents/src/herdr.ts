@@ -18,7 +18,9 @@ export type Agent = {
   workspace_id?: string;
   focused?: boolean;
   /** The agent's own session: its id, or its file (`kind: "path"`). */
-  agent_session?: { kind: string; value: string };
+  agent_session?: { kind: string; value: string } | null;
+  /** What hooks report about the pane; Isbell's says the kind and session (sessionOf). */
+  tokens?: Record<string, string> | null;
   /** Rises when its state changes: the larger, the more recently active. */
   state_change_seq?: number;
 };
@@ -32,6 +34,15 @@ export class HerdrError extends Error {
     super(message);
     this.code = code;
   }
+}
+
+/** The agent's session: a file herdr names, else the id Isbell's hook reports
+ * (Claude Code and Codex, without herdr's own integration), else herdr's id. */
+export function sessionOf({ agent, agent_session, tokens }: Pick<Agent, "agent" | "agent_session" | "tokens">): Agent["agent_session"] {
+  if (agent_session?.kind === "path") return agent_session;
+  // Tokens outlive the agent that left them: another kind's are not this one's.
+  const id = tokens?.isbell_agent === agent ? tokens.isbell_session : undefined;
+  return id ? { kind: "id", value: id } : agent_session;
 }
 
 let sequence = 0;
@@ -53,7 +64,8 @@ export function herdr(kan: Client) {
   }
 
   return {
-    list: async () => (await request<{ agents: Agent[] }>("agent.list")).agents,
+    list: async () =>
+      (await request<{ agents: Agent[] }>("agent.list")).agents.map(agent => ({ ...agent, agent_session: sessionOf(agent) })),
     /** What the agent's terminal shows, soft wraps joined; for an idle agent
      * herdr can bring back more than the screen holds. */
     read: async (target: string, lines = 400) => {

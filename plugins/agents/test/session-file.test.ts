@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Agent } from "../src/herdr.ts";
+import { sessionOf, type Agent } from "../src/herdr.ts";
 import { sessionFiles } from "../src/session-file.ts";
 
 test("where each kind keeps its session", () => {
@@ -28,4 +28,15 @@ test("where each kind keeps its session", () => {
     return `/Users/me/.codex/sessions/${stamp.slice(0, 10).replace(/-/g, "/")}/rollout-${stamp}-${id}.jsonl`;
   }));
   assert.deepEqual(sessionFiles({ ...base, agent: "gemini", cwd: "/Users/me" }), []);
+});
+
+test("an agent's session: herdr's file, else the id Isbell's hook reports, else herdr's id", () => {
+  const herdr = { kind: "id", value: "from-herdr" }, tokens = { isbell_agent: "claude", isbell_session: "from-hook" };
+  assert.deepEqual(sessionOf({ agent: "claude", agent_session: null, tokens }), { kind: "id", value: "from-hook" });
+  assert.deepEqual(sessionOf({ agent: "claude", agent_session: herdr, tokens }), { kind: "id", value: "from-hook" });
+  // Left on the pane by the agent it ran before.
+  assert.equal(sessionOf({ agent: "codex", tokens }), undefined);
+  assert.deepEqual(sessionOf({ agent: "claude", agent_session: herdr }), herdr);
+  const file = { kind: "path", value: "/Users/me/.pi/s.jsonl" };
+  assert.deepEqual(sessionOf({ agent: "pi", agent_session: file, tokens: { isbell_agent: "pi", isbell_session: "x" } }), file);
 });
