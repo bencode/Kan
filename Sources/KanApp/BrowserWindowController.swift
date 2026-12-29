@@ -266,8 +266,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     }
     zoomBubble.onClose = { [weak self] in self?.updateToolbar() }
     address.onMicrophoneIcon = { [weak self] in self?.showMicrophoneBubble() }
-    microphoneBubble.onAnswer = { [weak self] in self?.activeTab?.browser.answerMicrophone($0) }
-    microphoneBubble.onChange = { [weak self] in self?.activeTab?.browser.microphonePermission = $0 }
+    microphoneBubble.onChoose = { [weak self] in self?.activeTab?.browser.setMicrophonePermission($0, forSite: $1) }
 
     crashedView.onReload = { [weak self] in self?.run("page.reload", [:]) }
     unresponsiveBar.onWait = { [weak self] in self?.run("page.wait", [:]) }
@@ -440,7 +439,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   func windowDidBecomeKey(_ notification: Notification) {
     alignTrafficLights()
     windows.use(self)
-    // A page may have asked while the window was in the Dock.
+    // A page may have asked before the window was on screen.
+    if let browser = activeTab?.browser { updateMicrophone(browser) }
+  }
+
+  /// Out of the Dock, perhaps without becoming the key window.
+  func windowDidDeminiaturize(_ notification: Notification) {
     if let browser = activeTab?.browser { updateMicrophone(browser) }
   }
 

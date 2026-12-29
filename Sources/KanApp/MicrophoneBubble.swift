@@ -6,15 +6,18 @@ import CEFBridge
 ///
 /// Only a person answers: no command does, and no button takes a key.
 final class MicrophoneBubble: NSObject {
-  /// A page asks: Allow or Block, or Ask to refuse this once.
-  var onAnswer: (KanPermission) -> Void = { _ in }
-  /// Another answer was picked for the site.
-  var onChange: (KanPermission) -> Void = { _ in }
+  /// The person chose for the site the bubble named. Closing the question
+  /// is Ask: not this time.
+  var onChoose: (KanPermission, _ site: String) -> Void = { _, _ in }
 
-  private enum Showing: Equatable { case request(String), setting(String) }
+  private enum Showing: Equatable {
+    case request(String), setting(String)
+    var site: String {
+      switch self { case .request(let site), .setting(let site): return site }
+    }
+  }
   private var showing: Showing?
   private let popover = NSPopover()
-  private var escapeMonitor: Any?
 
   private static let choices: [(KanPermission, String)] = [
     (.allow, "Allow"), (.block, "Don't Allow"), (.ask, "Ask Next Time"),
@@ -39,16 +42,6 @@ final class MicrophoneBubble: NSObject {
                                       button("Allow", #selector(allowClicked))])
     show(.request(site), [title, buttons], behavior: .applicationDefined, relativeTo: anchor)
     buttons.widthAnchor.constraint(equalTo: title.widthAnchor).isActive = true
-    escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak anchor] event in
-      guard let self, event.keyCode == 53, let window = anchor?.window,
-            event.window === window || event.window?.parent === window else { return event }
-      // Escape first ends what is being typed: an address, or an input
-      // method's candidates.
-      let focused = window.firstResponder
-      if focused is NSTextView || (focused as? NSTextInputClient)?.hasMarkedText() == true { return event }
-      self.onAnswer(.ask)
-      return nil
-    }
   }
 
   /// Show what `site` may do, to change it.
@@ -75,7 +68,6 @@ final class MicrophoneBubble: NSObject {
 
   func hide() {
     showing = nil
-    stopWatching()
     popover.close()
   }
 
@@ -95,11 +87,6 @@ final class MicrophoneBubble: NSObject {
     popover.behavior = behavior
     showing = what
     popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
-  }
-
-  private func stopWatching() {
-    if let monitor = escapeMonitor { NSEvent.removeMonitor(monitor) }
-    escapeMonitor = nil
   }
 
   /// As people read addresses; a page anyone on the way can change says so.
@@ -125,11 +112,15 @@ final class MicrophoneBubble: NSObject {
     return button
   }
 
-  @objc private func allowClicked() { onAnswer(.allow) }
-  @objc private func blockClicked() { onAnswer(.block) }
-  @objc private func closeClicked() { onAnswer(.ask) }
-  @objc private func choiceClicked(_ sender: NSButton) {
+  @objc private func allowClicked() { choose(.allow) }
+  @objc private func blockClicked() { choose(.block) }
+  @objc private func closeClicked() { choose(.ask) }
+  @objc private func choiceClicked(_ sender: NSButton) { choose(Self.choices[sender.tag].0) }
+
+  /// Hidden first: the answer may bring the page's next question at once.
+  private func choose(_ permission: KanPermission) {
+    guard let site = showing?.site else { return }
     hide()
-    onChange(Self.choices[sender.tag].0)
+    onChoose(permission, site)
   }
 }

@@ -183,14 +183,15 @@ typedef void (^KanDevToolsCompletion)(BOOL success, NSString *json);
 /// use the microphone; nil when none does. The delegate hears of a change
 /// through browserDidChangeState:. Leaving the page withdraws it.
 @property(nonatomic, readonly, copy, nullable) NSString *microphoneRequest;
-/// Answer microphoneRequest. Allow and Block are remembered for the site;
-/// Ask refuses this once.
-- (void)answerMicrophone:(KanPermission)answer;
-/// The shown page's site, as in microphoneRequest; nil if not a web page.
+/// The shown page's site, as in microphoneRequest; nil without a web page.
 @property(nonatomic, readonly, nullable) NSString *microphoneSite;
-/// What the shown page's site may do with the microphone, kept by Chromium
-/// in the profile. Ask for a page that is not a web page.
-@property(nonatomic) KanPermission microphonePermission;
+/// What microphoneSite may do with the microphone, kept by Chromium in the
+/// profile. Ask when there is no site.
+@property(nonatomic, readonly) KanPermission microphonePermission;
+/// Decide for `site`. While this page waits for an answer about that site,
+/// it gets it, and Ask only refuses this once; otherwise Ask forgets the
+/// site's answer. The delegate always hears browserDidChangeState:.
+- (void)setMicrophonePermission:(KanPermission)permission forSite:(NSString *)site;
 /// The CEF view showing the page, once the browser exists.
 @property(nonatomic, readonly, nullable) NSView *view;
 - (void)close;

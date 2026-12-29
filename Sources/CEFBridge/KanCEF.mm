@@ -889,16 +889,6 @@ class KanFaviconCallback : public CefDownloadImageCallback {
   [self.delegate browserDidChangeState:self];
 }
 
-- (void)answerMicrophone:(KanPermission)answer {
-  if (!_microphoneRequest) return;
-  // Only the page that asked: not one that took its place meanwhile.
-  if (answer == KanPermissionAsk || ![_microphoneRequest isEqualToString:self.microphoneSite]) {
-    [self settleMicrophone:NO];
-  } else {
-    self.microphonePermission = answer;  // settles this request too
-  }
-}
-
 - (NSString *)microphoneSite {
   return browser_ ? WebSite(browser_->GetMainFrame()->GetURL()) : nil;
 }
@@ -915,24 +905,19 @@ class KanFaviconCallback : public CefDownloadImageCallback {
   }
 }
 
-- (void)setMicrophonePermission:(KanPermission)permission {
-  NSString *site = self.microphoneSite;
-  if (!site) return;
-  CefString url(site.UTF8String);
-  browser_->GetHost()->GetRequestContext()->SetContentSetting(
-      url, url, CEF_CONTENT_SETTING_TYPE_MEDIASTREAM_MIC,
-      permission == KanPermissionAllow   ? CEF_CONTENT_SETTING_VALUE_ALLOW
-      : permission == KanPermissionBlock ? CEF_CONTENT_SETTING_VALUE_BLOCK
-                                         : CEF_CONTENT_SETTING_VALUE_DEFAULT);
-  // The site has its answer: so have its pages waiting in any tab.
-  if (permission != KanPermissionAsk) {
-    for (KanBrowser *browser in g_browsers.allObjects) {
-      if ([browser.microphoneRequest isEqualToString:site]) {
-        [browser settleMicrophone:permission == KanPermissionAllow];
-      }
-    }
+- (void)setMicrophonePermission:(KanPermission)permission forSite:(NSString *)site {
+  BOOL waiting = [_microphoneRequest isEqualToString:site];
+  // Refusing once writes nothing: another tab may just have been allowed.
+  if (browser_ && !(waiting && permission == KanPermissionAsk)) {
+    CefString url(site.UTF8String);
+    browser_->GetHost()->GetRequestContext()->SetContentSetting(
+        url, url, CEF_CONTENT_SETTING_TYPE_MEDIASTREAM_MIC,
+        permission == KanPermissionAllow   ? CEF_CONTENT_SETTING_VALUE_ALLOW
+        : permission == KanPermissionBlock ? CEF_CONTENT_SETTING_VALUE_BLOCK
+                                           : CEF_CONTENT_SETTING_VALUE_DEFAULT);
   }
-  [self.delegate browserDidChangeState:self];
+  if (waiting) [self settleMicrophone:permission == KanPermissionAllow];  // tells the delegate
+  else [self.delegate browserDidChangeState:self];
 }
 
 - (void)faviconURLsChanged:(NSArray<NSString *> *)urls {
