@@ -682,11 +682,14 @@ final class Commands {
       let popup = try self.window(call).toggleAction(call.required("plugin"))
       call.reply(.success(["popup": popup.isShown ? popup.plugin as Any : NSNull(), "busy": popup.busy]))
     }
-    on("action.busy") { [unowned self] call in
+    on("action.busy") { call in
       switch call.caller {
       case .plugin(let id), .person(via: let id):
+        // Of the window its page is in, never the one used last: a
+        // background has none, and would stop another window's work.
+        guard let window = call.window else { throw RPCError("only a page in a window says whether it is busy") }
         let on = call.params["on"] as? Bool ?? false
-        call.reply(.success(["busy": try self.window(call).setActionBusy(id, on).busy]))
+        call.reply(.success(["busy": try window.setActionBusy(id, on).busy]))
       case .human, .agent: throw RPCError("only a plugin says whether it is busy")
       }
     }

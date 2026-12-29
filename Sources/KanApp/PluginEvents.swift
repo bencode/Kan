@@ -81,8 +81,9 @@ final class PluginEvents {
     if let plugin = window.sidePanel.plugin, Plugins.isEnabled(plugin) {
       window.sidePanel.browser?.sendPluginEvent(message)
     }
-    for popup in window.actionPopups where Plugins.isEnabled(popup.plugin) {
-      popup.browser?.sendPluginEvent(message)
+    for popup in window.actionPopups {
+      guard let browser = popup.browser, Plugins.isEnabled(popup.plugin) else { continue }
+      browser.sendPluginEvent(message)
     }
     for tab in window.tabs {
       guard let id = Plugins.id(of: tab.browser.url), Plugins.isEnabled(id) else { continue }
