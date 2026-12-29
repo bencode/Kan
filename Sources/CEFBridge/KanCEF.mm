@@ -799,6 +799,8 @@ class KanFaviconCallback : public CefDownloadImageCallback {
     if (_pageState != KanPageStateOK) [self setPageState:KanPageStateOK reason:nil];
     [self.delegate browserDidChangeState:self];
     if (queued_.count) [self ensureLoaded];  // an agent asked for it meanwhile
+  } else if (!closed_ && [self.delegate respondsToSelector:@selector(browserDidCloseItself:)]) {
+    [self.delegate browserDidCloseItself:self];
   }
 }
 

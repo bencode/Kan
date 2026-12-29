@@ -34,6 +34,7 @@ final class Windows {
     let previous = all.first
     all.remove(at: index)
     all.insert(window, at: 0)
+    previous?.hideActions()
     previous?.activeTime.update()  // only the current window's page is looked at
     window.activeTime.update()
   }

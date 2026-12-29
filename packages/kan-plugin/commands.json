@@ -1365,6 +1365,41 @@
     "title": "Show Side Panel"
   },
   {
+    "name": "action.toggle",
+    "params": [
+      {
+        "name": "plugin",
+        "positional": true,
+        "required": true,
+        "summary": "plugin id, from kan app plugins",
+        "type": "string"
+      },
+      {
+        "name": "window",
+        "positional": false,
+        "required": false,
+        "summary": "window id, from kan window list (default: the one used last)",
+        "type": "int"
+      }
+    ],
+    "summary": "open or close the popup under a plugin's toolbar button (its manifest's \"action\"; action.shortcut runs this)",
+    "title": "Show Plugin Popup"
+  },
+  {
+    "name": "action.busy",
+    "params": [
+      {
+        "name": "on",
+        "positional": true,
+        "required": true,
+        "summary": "true while there is work to go on with",
+        "type": "bool"
+      }
+    ],
+    "summary": "for a plugin's popup page: while busy, closing the popup only hides it and the page works on, with a dot on its button",
+    "title": "Plugin Is Busy"
+  },
+  {
     "name": "plugin.skill",
     "params": [
       {

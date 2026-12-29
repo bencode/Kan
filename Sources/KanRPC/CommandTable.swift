@@ -84,6 +84,7 @@ public enum CommandTable {
     ("omnibox", "the address bar's suggestions"),
     ("window", "browser windows: list, new, close, show"),
     ("panel", "the side panel: a plugin beside the page"),
+    ("action", "plugins' toolbar buttons and their popups"),
     ("plugin", "plugins: how agents use them (skill), their backgrounds"),
     ("socket", "local Unix sockets that speak JSON lines (herdr, other daemons)"),
     ("cdp", "raw Chrome DevTools Protocol"),
@@ -311,6 +312,15 @@ public enum CommandTable {
                 "open or close the side panel; with plugin: close it if it shows that plugin, else show that "
                   + "plugin (its manifest's side_panel.shortcut runs this)",
                 [.option("plugin", "plugin id, from kan app plugins"), .window]),
+
+    CommandSpec("action.toggle", "Show Plugin Popup",
+                "open or close the popup under a plugin's toolbar button (its manifest's \"action\"; "
+                  + "action.shortcut runs this)",
+                [.positional("plugin", "plugin id, from kan app plugins"), .window], interactive: false),
+    CommandSpec("action.busy", "Plugin Is Busy",
+                "for a plugin's popup page: while busy, closing the popup only hides it and the page works on, "
+                  + "with a dot on its button",
+                [.positional("on", "true while there is work to go on with", kind: .bool)], interactive: false),
 
     CommandSpec("plugin.skill", "Plugin Skill",
                 "how agents use a plugin: the markdown its manifest names (\"skill\": \"SKILL.md\"); "

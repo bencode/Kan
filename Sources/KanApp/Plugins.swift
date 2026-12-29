@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import KanRPC
 
 /// Kan plugins: a folder of static files (a built Svelte or React app works
@@ -39,6 +39,8 @@ enum Plugins {
     /// The keys that show or hide its side panel (`"side_panel": {"shortcut":
     /// "cmd+shift+k"}`), read when Kan starts.
     let shortcut: String?
+    /// Its toolbar button and popup (Chrome's `"action"`).
+    let action: Popup?
     /// Local sockets its pages may reach with `socket.request` (`"sockets":
     /// ["~/.config/herdr/herdr.sock"]`), with `~` expanded.
     let sockets: [String]
@@ -49,6 +51,17 @@ enum Plugins {
     /// Whether it is on unless config.json says otherwise (`"enabled": false`:
     /// off until listed in `plugins.enabled`).
     let enabledByDefault: Bool
+  }
+
+  /// `"action": {"default_popup": "popup.html", "default_icon": "icon.png",
+  /// "shortcut": "cmd+shift+e", "width": 320, "height": 240}`; without
+  /// `default_icon`, the plugin's icon.
+  struct Popup {
+    let page: String
+    let icon: URL
+    /// The keys that show or hide it, read when Kan starts.
+    let shortcut: String?
+    let size: NSSize
   }
 
   /// `"background": {"script": "background.js", "events": […]}`: an ES
@@ -80,6 +93,25 @@ enum Plugins {
     let icon: URL?
     /// Keys that show or hide it, as `app.key` takes them.
     let shortcut: String?
+  }
+
+  /// A plugin that offers a toolbar button.
+  struct Action {
+    let id: String
+    let name: String
+    let url: String
+    let icon: URL
+    let shortcut: String?
+    let size: NSSize
+  }
+
+  /// Plugins with a toolbar button, enabled and loading, by id.
+  static func actions() -> [Action] {
+    all().compactMap { plugin in
+      guard plugin.enabled, case .success(let manifest) = plugin.manifest, let popup = manifest.action else { return nil }
+      return Action(id: plugin.id, name: manifest.name, url: "kan://\(plugin.id)/\(popup.page)", icon: popup.icon,
+                    shortcut: popup.shortcut, size: popup.size)
+    }
   }
 
   /// Whether a plugin's manifest lists this socket (`"sockets"`).
@@ -167,6 +199,10 @@ enum Plugins {
         if let icon = manifest.icon { info["icon"] = "kan://\(plugin.id)/\(icon)" }
         if let panel = manifest.sidePanel { info["sidePanel"] = "kan://\(plugin.id)/\(panel)" }
         if let shortcut = manifest.shortcut { info["shortcut"] = shortcut }
+        if let popup = manifest.action {
+          info["popup"] = ["url": "kan://\(plugin.id)/\(popup.page)"]
+            .merging(popup.shortcut.map { ["shortcut": $0] } ?? [:]) { $1 }
+        }
         if !manifest.sockets.isEmpty { info["sockets"] = manifest.sockets }
         if manifest.skill != nil { info["skill"] = "kan plugin skill \(plugin.id)" }
         if let background = manifest.background {
@@ -279,6 +315,29 @@ enum Plugins {
         shortcut = keys
       }
     }
+    var action: Popup?
+    if let value = fields["action"] {
+      let shape = "\"action\" must be like {\"default_popup\": \"popup.html\", \"default_icon\": \"icon.png\", "
+        + "\"shortcut\": \"cmd+shift+e\", \"width\": 320, \"height\": 240}, 200 to 800 wide and 100 to 600 high"
+      guard let object = value as? [String: Any], let page = object["default_popup"] as? String, !page.isEmpty,
+            let width = object["width", default: 320] as? Int, (200...800).contains(width),
+            let height = object["height", default: 240] as? Int, (100...600).contains(height) else {
+        throw Failure("\(file): \(shape)")
+      }
+      for key in ["default_icon", "shortcut"] where object[key] != nil {
+        guard let text = object[key] as? String, !text.isEmpty else { throw Failure("\(file): \(shape)") }
+      }
+      guard let name = try object["default_icon"] as? String ?? text("icon") else {
+        throw Failure("\(file): \"action\" needs an icon: \"default_icon\" in it, or the plugin's \"icon\"")
+      }
+      let icon = folder.appendingPathComponent(name).standardizedFileURL
+      guard icon.path.hasPrefix(folder.standardizedFileURL.path + "/"), !isDirectory(icon),
+            FileManager.default.isReadableFile(atPath: icon.path) else {
+        throw Failure("\(file): no icon file \(name)")
+      }
+      action = Popup(page: page, icon: icon, shortcut: object["shortcut"] as? String,
+                     size: NSSize(width: width, height: height))
+    }
     var sockets: [String] = []
     if let value = fields["sockets"] {
       guard let paths = value as? [String], paths.allSatisfy({ LocalSocket.expand($0).hasPrefix("/") }) else {
@@ -301,7 +360,7 @@ enum Plugins {
       throw Failure("\(file): \"enabled\" must be true or false")
     }
     return Manifest(name: name, version: version, description: try text("description"), icon: try text("icon"),
-                    sidePanel: sidePanel, shortcut: shortcut, sockets: sockets, background: background, skill: try text("skill"), enabledByDefault: enabled)
+                    sidePanel: sidePanel, shortcut: shortcut, action: action, sockets: sockets, background: background, skill: try text("skill"), enabledByDefault: enabled)
   }
 
   private static func isDirectory(_ url: URL) -> Bool {

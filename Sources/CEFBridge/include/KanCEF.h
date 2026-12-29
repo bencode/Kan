@@ -58,6 +58,8 @@ typedef NS_ENUM(NSInteger, KanPageState) {
 /// same-document ones). `transition` is Chromium's page transition: core
 /// type in the low byte (link, typed, reload…), qualifier flags above.
 - (void)browser:(KanBrowser *)browser didNavigateTo:(NSString *)url transition:(uint32_t)transition;
+/// The page closed itself (window.close()): the browser is gone.
+- (void)browserDidCloseItself:(KanBrowser *)browser;
 /// Whether this browser's page may use the microphone, or ask for it (see
 /// microphoneRequest). Without this method it may not.
 - (BOOL)browserMayUseMicrophone:(KanBrowser *)browser;
