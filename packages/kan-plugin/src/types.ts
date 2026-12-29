@@ -234,6 +234,8 @@ export type PluginInfo = {
   description?: string;
   icon?: string;
   sidePanel?: string;
+  /** The popup under its toolbar button. */
+  popup?: { url: string; shortcut?: string };
   /** The command that prints how agents use it (`kan plugin skill <id>`). */
   skill?: string;
   /** Why it does not load. */
@@ -243,6 +245,12 @@ export type PluginInfo = {
 /** panel.open and panel.close: the plugin in the side panel. */
 export type PanelState = {
   panel: string | null;
+};
+
+/** action.toggle: the plugin whose popup is now shown, and whether it is busy. */
+export type ActionToggled = {
+  popup: string | null;
+  busy: boolean;
 };
 
 /** panel.toggle: also whether the panel is shown (with a plugin, or asking for one). */

@@ -1,5 +1,5 @@
 import type {
-  AppInfo, AppStatus, Download, Graph, Group, PageText, PanelState, PanelToggled, PluginInfo, Resource, Statement, Tab, TimeReport, Visit,
+  ActionToggled, AppInfo, AppStatus, Download, Graph, Group, PageText, PanelState, PanelToggled, PluginInfo, Resource, Statement, Tab, TimeReport, Visit,
   BrowserWindow,
 } from "./types.js";
 
@@ -25,6 +25,8 @@ export type Results = {
   "panel.open": PanelState;
   "panel.close": PanelState;
   "panel.toggle": PanelToggled;
+  "action.toggle": ActionToggled;
+  "action.busy": { busy: boolean };
   "plugin.skill": string;
   "window.list": BrowserWindow[];
   "window.new": BrowserWindow;

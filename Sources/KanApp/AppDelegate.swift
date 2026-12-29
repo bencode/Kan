@@ -257,14 +257,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
     // Plugins' shortcuts, under Show Side Panel, once Kan's own are all known.
     if let view = main.items.first(where: { $0.submenu?.title == "View" })?.submenu,
        let toggle = view.items.firstIndex(where: { $0.title == CommandTable.byName["panel.toggle"]?.title }) {
-      for (offset, item) in panelShortcuts(taken: keyEquivalents(in: main)).enumerated() {
+      for (offset, item) in pluginShortcuts(taken: keyEquivalents(in: main)).enumerated() {
         view.insertItem(indented(item), at: toggle + 1 + offset)
       }
     }
     return main
   }
 
-  /// Every key combination the menus already answer, as `panelShortcuts` compares them.
+  /// Every key combination the menus already answer, as `pluginShortcuts` compares them.
   private func keyEquivalents(in menu: NSMenu) -> Set<String> {
     var taken = Set<String>()
     for item in menu.items {
@@ -278,17 +278,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
     "\(mods.intersection([.command, .option, .control, .shift]).rawValue) \(key)"
   }
 
-  /// A menu item for each side panel whose manifest gives it a shortcut
-  /// (`"side_panel": {"shortcut": "cmd+shift+k"}`): it shows or hides that
-  /// panel. Read once, when Kan starts; a shortcut in `taken` (Kan's own, or
-  /// an earlier plugin's) stays as it is, and the plugin's is left out.
-  private func panelShortcuts(taken: Set<String>) -> [NSMenuItem] {
+  /// A menu item for each side panel and popup whose manifest gives it a
+  /// shortcut (`"shortcut": "cmd+shift+k"` in `side_panel` or `action`): it
+  /// shows or hides it. Read once, when Kan starts; a shortcut in `taken`
+  /// (Kan's own, or an earlier plugin's) stays as it is, and the plugin's is
+  /// left out.
+  private func pluginShortcuts(taken: Set<String>) -> [NSMenuItem] {
     var taken = taken
-    return Plugins.panels().compactMap { panel in
-      guard let keys = panel.shortcut else { return nil }
+    let panels = Plugins.panels().map { ("panel.toggle", "side_panel", $0.id, $0.name, $0.shortcut) }
+    let actions = Plugins.actions().map { ("action.toggle", "action", $0.id, $0.name, $0.shortcut) }
+    return (panels + actions).compactMap { command, field, id, name, shortcut in
+      guard let keys = shortcut else { return nil }
       guard let event = try? KeyInput.events(for: keys, window: nil).first,
             let key = event.charactersIgnoringModifiers else {
-        NSLog("[kan] plugin \(panel.id): side_panel.shortcut \"\(keys)\" is not a key combination")
+        NSLog("[kan] plugin \(id): \(field).shortcut \"\(keys)\" is not a key combination")
         return nil
       }
       var mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
@@ -296,10 +299,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, KanApplicationDelegate
       // a key it does not change (Return, arrows, back-tab) keeps it.
       if key != key.lowercased() || "~!@#$%^&*()_+{}|:\"<>?".contains(key) { mods.remove(.shift) }
       guard taken.insert(Self.combo(key, mods)).inserted else {
-        NSLog("[kan] plugin \(panel.id): side_panel.shortcut \"\(keys)\" is taken; it stays as it was")
+        NSLog("[kan] plugin \(id): \(field).shortcut \"\(keys)\" is taken; it stays as it was")
         return nil
       }
-      return menuTarget.item("panel.toggle", ["plugin": panel.id], title: panel.name, key: key, mods: mods)
+      return menuTarget.item(command, ["plugin": id], title: name, key: key, mods: mods)
     }
   }
 }

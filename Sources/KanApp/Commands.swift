@@ -678,6 +678,18 @@ final class Commands {
       }
       call.reply(.success(["panel": window.panelPlugin.map { $0 as Any } ?? NSNull(), "panelOpen": window.panelOpen]))
     }
+    on("action.toggle") { [unowned self] call in
+      let popup = try self.window(call).toggleAction(call.required("plugin"))
+      call.reply(.success(["popup": popup.isShown ? popup.plugin as Any : NSNull(), "busy": popup.busy]))
+    }
+    on("action.busy") { [unowned self] call in
+      switch call.caller {
+      case .plugin(let id), .person(via: let id):
+        let on = call.params["on"] as? Bool ?? false
+        call.reply(.success(["busy": try self.window(call).setActionBusy(id, on).busy]))
+      case .human, .agent: throw RPCError("only a plugin says whether it is busy")
+      }
+    }
     on("socket.request") { [unowned self] call in
       let path = call.required("path")
       // A plugin page reaches only the sockets its manifest lists; agents and

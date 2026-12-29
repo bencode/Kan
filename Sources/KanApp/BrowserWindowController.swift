@@ -112,6 +112,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   let devTools = DevToolsDock()
   /// Plugins beside the page (Chrome's side panel).
   let sidePanel = SidePanel()
+  /// Plugins' toolbar buttons, right of the address bar, each with its popup.
+  let actionBar = NSStackView()
+  var actionPopups: [ActionPopup] = []
   /// The page with its docked DevTools, left of the side panel.
   private let pageArea = NSView()
   /// Runs a command from the command table as the person (set by
@@ -278,7 +281,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
 
     let buttons = NSStackView(views: [backButton, forwardButton, reloadButton])
     buttons.spacing = 6  // arrows and spacing as in Chrome's toolbar
-    for view in [strip, sidebar, mainArea, toolbar, line, pageArea, content, buttons, address, panelButton,
+    actionBar.spacing = 2
+    actionBar.setHuggingPriority(.required, for: .horizontal)
+    for view in [strip, sidebar, mainArea, toolbar, line, pageArea, content, buttons, address, actionBar, panelButton,
                  crashedView, unresponsiveBar] as [NSView] {
       view.translatesAutoresizingMaskIntoConstraints = false
     }
@@ -295,6 +300,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     pageArea.addSubview(unresponsiveBar)
     toolbar.addSubview(buttons)
     toolbar.addSubview(address)
+    toolbar.addSubview(actionBar)
     toolbar.addSubview(panelButton)
 
     sidebarWidth = sidebar.widthAnchor.constraint(equalToConstant: expandedSidebarWidth)
@@ -327,7 +333,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
       toolbarLeading,
       buttons.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
       address.leadingAnchor.constraint(equalTo: buttons.trailingAnchor, constant: 8),
-      address.trailingAnchor.constraint(equalTo: panelButton.leadingAnchor, constant: -8),
+      address.trailingAnchor.constraint(equalTo: actionBar.leadingAnchor, constant: -8),
+      actionBar.trailingAnchor.constraint(equalTo: panelButton.leadingAnchor),
+      actionBar.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
       panelButton.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor, constant: -10),
       panelButton.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
       address.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
@@ -363,6 +371,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     devTools.onWindowClosed = { [weak self] in
       if let tab = self?.activeTab { self?.setDevTools(tab, open: false) }
     }
+    refreshActions()
     root.layoutSubtreeIfNeeded()
   }
 
@@ -439,6 +448,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   func windowDidBecomeKey(_ notification: Notification) {
     alignTrafficLights()
     windows.use(self)
+    refreshActions()
   }
 
   /// The window came on screen, or left it: new, out of the Dock, Kan no
@@ -525,7 +535,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     updateToolbar()
     updatePageStatus()
     updateDevTools()
-    if shown !== previous { pluginEvents.tabActivated(shown) }
+    if shown !== previous {
+      hideActions()
+      pluginEvents.tabActivated(shown)
+    }
     activeTime.update()
     let tab = tabs[index]
     if tab.browser.url == "about:blank" || tab.browser.url.isEmpty {
@@ -538,6 +551,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   /// `remember: false` keeps it out of Reopen Closed Tab.
   func close(tab: Tab, remember: Bool = true) {
     guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
+    if tab === activeTab { hideActions() }
     let views = [tab.devtools?.view, tab.browser.view].compactMap { $0 }
     if remember, tab.browser.url != "about:blank" { windows.closed.append(tab.browser.url) }
     tab.devtools?.close()
@@ -578,12 +592,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
     activeTime.stop()
     microphoneBubble.hide()
     sidePanel.close()
+    closeActions()
     devTools.setShown(false)  // DevTools in a separate window go with it
     windows.remove(self)
     window?.orderOut(nil)
     let deadline = Date().addingTimeInterval(3)
     Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { timer in
       let done = views.allSatisfy { $0.superview == nil } && creating.allSatisfy { $0.view != nil || !$0.loaded }
+        && self.actionPopups.allSatisfy(\.isGone)
       guard done || Date() > deadline else { return }
       timer.invalidate()
       self.window?.close()  // the timer kept self until now
@@ -692,6 +708,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   func closeAll() {
     activeTime.stop()
     sidePanel.close()
+    closeActions()
     for tab in tabs {
       tab.devtools?.close()
       tab.browser.close()

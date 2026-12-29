@@ -2,8 +2,8 @@ import AppKit
 import CEFBridge
 
 /// What plugins hear about a window: built here from what happened, and
-/// delivered to plugin pages that listen with `kan.on` (the side panel and
-/// plugin pages in tabs) and to backgrounds whose manifests name the event
+/// delivered to plugin pages that listen with `kan.on` (the side panel,
+/// popups and plugin pages in tabs) and to backgrounds whose manifests name the event
 /// (with the whole tab, as tab.list shows it). Disabled plugins hear nothing.
 final class PluginEvents {
   private unowned let window: BrowserWindowController
@@ -80,6 +80,9 @@ final class PluginEvents {
     let message = String(decoding: json, as: UTF8.self)
     if let plugin = window.sidePanel.plugin, Plugins.isEnabled(plugin) {
       window.sidePanel.browser?.sendPluginEvent(message)
+    }
+    for popup in window.actionPopups where Plugins.isEnabled(popup.plugin) {
+      popup.browser?.sendPluginEvent(message)
     }
     for tab in window.tabs {
       guard let id = Plugins.id(of: tab.browser.url), Plugins.isEnabled(id) else { continue }
