@@ -439,12 +439,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   func windowDidBecomeKey(_ notification: Notification) {
     alignTrafficLights()
     windows.use(self)
-    // A page may have asked before the window was on screen.
-    if let browser = activeTab?.browser { updateMicrophone(browser) }
   }
 
-  /// Out of the Dock, perhaps without becoming the key window.
-  func windowDidDeminiaturize(_ notification: Notification) {
+  /// The window came on screen, or left it: new, out of the Dock, Kan no
+  /// longer hidden. A page may have asked meanwhile.
+  func windowDidChangeOcclusionState(_ notification: Notification) {
     if let browser = activeTab?.browser { updateMicrophone(browser) }
   }
 
