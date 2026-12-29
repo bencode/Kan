@@ -17,6 +17,8 @@ final class MicrophoneBubble: NSObject {
     }
   }
   private var showing: Showing?
+  /// When the question came up, or was last clicked too soon.
+  private var askedAt: TimeInterval = 0
   private let popover = NSPopover()
 
   private static let choices: [(KanPermission, String)] = [
@@ -86,6 +88,7 @@ final class MicrophoneBubble: NSObject {
     popover.contentSize = stack.fittingSize
     popover.behavior = behavior
     showing = what
+    askedAt = ProcessInfo.processInfo.systemUptime
     popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
   }
 
@@ -119,7 +122,15 @@ final class MicrophoneBubble: NSObject {
 
   /// Hidden first: the answer may bring the page's next question at once.
   private func choose(_ permission: KanPermission) {
-    guard let site = showing?.site else { return }
+    guard let showing else { return }
+    // The page picks the moment it asks: a click meant for the page, as the
+    // second of a double click, must not answer.
+    if case .request = showing {
+      let now = ProcessInfo.processInfo.systemUptime, early = now - askedAt < NSEvent.doubleClickInterval
+      askedAt = now
+      if early { return }
+    }
+    let site = showing.site
     hide()
     onChoose(permission, site)
   }
