@@ -82,6 +82,7 @@ EOF
 # http/https and HTML files make Kan eligible as the default web browser.
 plist "$APP/Contents/Info.plist" Kan "$ID" "<key>NSPrincipalClass</key><string>KanApplication</string>
 <key>CFBundleIconFile</key><string>Kan</string>
+<key>NSMicrophoneUsageDescription</key><string>Web pages you allow can use the microphone.</string>
 <key>CFBundleURLTypes</key><array><dict>
   <key>CFBundleURLName</key><string>Web site URL</string>
   <key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array>

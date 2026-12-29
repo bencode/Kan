@@ -27,6 +27,13 @@ typedef NS_ENUM(NSInteger, KanZoom) {
   KanZoomIn = 1,
 };
 
+/// What a site may do with the microphone.
+typedef NS_ENUM(NSInteger, KanPermission) {
+  KanPermissionAsk,
+  KanPermissionAllow,
+  KanPermissionBlock,
+};
+
 typedef NS_ENUM(NSInteger, KanPageState) {
   KanPageStateOK,
   /// The renderer process died; see crashReason. Reloading recovers.
@@ -51,6 +58,9 @@ typedef NS_ENUM(NSInteger, KanPageState) {
 /// same-document ones). `transition` is Chromium's page transition: core
 /// type in the low byte (link, typed, reload…), qualifier flags above.
 - (void)browser:(KanBrowser *)browser didNavigateTo:(NSString *)url transition:(uint32_t)transition;
+/// Whether this browser's page may use the microphone, or ask for it (see
+/// microphoneRequest). Without this method it may not.
+- (BOOL)browserMayUseMicrophone:(KanBrowser *)browser;
 /// A plugin page (kan://<plugin>/…, main frame) called `kan.call`. `request`
 /// is the JSON `{"method": …, "params": {…}}`; reply exactly once with the
 /// result as JSON, or success NO and an error message.
@@ -169,6 +179,19 @@ typedef void (^KanDevToolsCompletion)(BOOL success, NSString *json);
 
 /// Whether the page is using the camera or microphone (a call, a recording).
 @property(nonatomic, readonly) BOOL capturingMedia;
+/// The site (`https://host[:port]`) whose page waits to hear whether it may
+/// use the microphone; nil when none does. The delegate hears of a change
+/// through browserDidChangeState:. Leaving the page withdraws it.
+@property(nonatomic, readonly, copy, nullable) NSString *microphoneRequest;
+/// The shown page's site, as in microphoneRequest; nil without a web page.
+@property(nonatomic, readonly, nullable) NSString *microphoneSite;
+/// What microphoneSite may do with the microphone, kept by Chromium in the
+/// profile. Ask when there is no site.
+@property(nonatomic, readonly) KanPermission microphonePermission;
+/// Decide for `site`. While this page waits for an answer about that site,
+/// it gets it, and Ask only refuses this once; otherwise Ask forgets the
+/// site's answer. The delegate always hears browserDidChangeState:.
+- (void)setMicrophonePermission:(KanPermission)permission forSite:(NSString *)site;
 /// The CEF view showing the page, once the browser exists.
 @property(nonatomic, readonly, nullable) NSView *view;
 - (void)close;

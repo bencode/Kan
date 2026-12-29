@@ -10,6 +10,7 @@
 #include "include/cef_devtools_message_observer.h"
 #include "include/cef_navigation_entry.h"
 #include "include/cef_parser.h"
+#include "include/cef_permission_handler.h"
 #include "include/cef_scheme.h"
 #include "include/wrapper/cef_library_loader.h"
 #include "include/wrapper/cef_message_router.h"
@@ -60,6 +61,8 @@
 - (void)failInPageCalls;
 - (void)becameUnresponsive:(CefRefPtr<CefUnresponsiveProcessCallback>)callback;
 - (void)becameResponsive;
+- (BOOL)microphoneRequestedBy:(NSString *)site callback:(CefRefPtr<CefMediaAccessCallback>)callback;
+- (void)settleMicrophone:(BOOL)allowed;
 - (void)faviconDownloaded:(nullable NSImage *)image fromURL:(NSString *)url;
 @end
 
@@ -87,6 +90,16 @@ bool g_inWork = false;
 
 NSString *ToNS(const CefString &s) {
   return [NSString stringWithUTF8String:s.ToString().c_str()] ?: @"";
+}
+
+/// "https://host[:port]" of a web page's URL or origin; nil for anything else.
+NSString *WebSite(const CefString &url) {
+  CefURLParts parts;
+  if (!CefParseURL(url, parts)) return nil;
+  NSString *scheme = ToNS(CefString(&parts.scheme)), *host = ToNS(CefString(&parts.host));
+  NSString *port = ToNS(CefString(&parts.port));
+  if (![@[ @"http", @"https" ] containsObject:scheme] || host.length == 0) return nil;
+  return [NSString stringWithFormat:@"%@://%@%@%@", scheme, host, port.length ? @":" : @"", port];
 }
 
 NSString *ErrorJSON(NSString *message) {
@@ -301,7 +314,8 @@ class KanClient : public CefClient,
                   public CefDisplayHandler,
                   public CefLoadHandler,
                   public CefRequestHandler,
-                  public CefDownloadHandler {
+                  public CefDownloadHandler,
+                  public CefPermissionHandler {
  public:
   explicit KanClient(KanBrowser *owner)
       : owner_(owner), router_(CefMessageRouterBrowserSide::Create(kan::PluginRouterConfig())), calls_(owner) {
@@ -314,6 +328,19 @@ class KanClient : public CefClient,
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
   CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
   CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
+  CefRefPtr<CefPermissionHandler> GetPermissionHandler() override { return this; }
+
+  // Only the microphone alone, and only for the page itself: a frame from
+  // another site is refused, as are the camera and the screen. Returning
+  // false is CEF's default, which refuses (Alloy).
+  bool OnRequestMediaAccessPermission(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
+                                      const CefString &requesting_origin, uint32_t requested_permissions,
+                                      CefRefPtr<CefMediaAccessCallback> callback) override {
+    if (requested_permissions != CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE) return false;
+    NSString *site = WebSite(requesting_origin);
+    if (!site || ![site isEqualToString:WebSite(browser->GetMainFrame()->GetURL())]) return false;
+    return [owner_ microphoneRequestedBy:site callback:callback];
+  }
 
   // kan.call from plugin pages (the message router's renderer side is in
   // KanHelper).
@@ -458,7 +485,15 @@ class KanClient : public CefClient,
   }
   void OnLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                    TransitionType transition_type) override {
-    if (frame->IsMain()) [owner_ failInPageCalls];
+    if (!frame->IsMain()) return;
+    [owner_ failInPageCalls];
+    [owner_ settleMicrophone:NO];  // the page that asked is gone
+  }
+  void OnLoadError(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, ErrorCode error,
+                   const CefString &error_text, const CefString &failed_url) override {
+    // An error page took the page's place, without OnLoadStart. A download
+    // or a stopped load (aborted) leaves the page there.
+    if (frame->IsMain() && error != ERR_ABORTED) [owner_ settleMicrophone:NO];
   }
   void OnLoadingStateChange(CefRefPtr<CefBrowser> browser, bool isLoading, bool canGoBack,
                             bool canGoForward) override {
@@ -617,6 +652,9 @@ class KanFaviconCallback : public CefDownloadImageCallback {
   NSMutableArray<NSDictionary *> *queued_;
   NSString *_faviconURL;
   CefRefPtr<CefUnresponsiveProcessCallback> unresponsive_;
+  // Answers microphoneRequest. One at a time: Chromium holds a tab's next
+  // request back until this one is answered.
+  CefRefPtr<CefMediaAccessCallback> microphoneCallback_;
 }
 
 - (instancetype)initWithParent:(NSView *)parent url:(NSString *)url {
@@ -748,6 +786,7 @@ class KanFaviconCallback : public CefDownloadImageCallback {
   devtoolsRegistration_ = nullptr;
   browser_ = nullptr;
   unresponsive_ = nullptr;
+  [self settleMicrophone:NO];
   NSString *error = ErrorJSON(discarding_ ? @"tab was discarded" : @"tab closed");
   for (KanDevToolsCompletion completion in pending_.allValues) completion(NO, error);
   [pending_ removeAllObjects];
@@ -778,6 +817,7 @@ class KanFaviconCallback : public CefDownloadImageCallback {
 - (void)renderProcessTerminated:(NSString *)reason {
   _processID = 0;
   unresponsive_ = nullptr;
+  [self settleMicrophone:NO];
   [self setPageState:KanPageStateCrashed reason:reason];
   // Nothing will ever answer calls that were waiting on the dead renderer.
   NSDictionary<NSNumber *, KanDevToolsCompletion> *pending = [pending_ copy];
@@ -814,6 +854,70 @@ class KanFaviconCallback : public CefDownloadImageCallback {
   unresponsive_ = nullptr;
   callback->Wait();
   [self setPageState:KanPageStateOK reason:nil];
+}
+
+// MARK: Microphone
+
+- (BOOL)microphoneRequestedBy:(NSString *)site callback:(CefRefPtr<CefMediaAccessCallback>)callback {
+  id<KanBrowserDelegate> delegate = self.delegate;
+  if (![delegate respondsToSelector:@selector(browserMayUseMicrophone:)] ||
+      ![delegate browserMayUseMicrophone:self]) {
+    return NO;
+  }
+  KanPermission permission = self.microphonePermission;
+  if (permission == KanPermissionAllow) {
+    callback->Continue(CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE);
+  } else if (permission == KanPermissionBlock) {
+    callback->Cancel();
+  } else {
+    [self settleMicrophone:NO];
+    microphoneCallback_ = callback;
+    _microphoneRequest = [site copy];
+    [delegate browserDidChangeState:self];
+  }
+  return YES;
+}
+
+/// Answer the waiting request, if there is one.
+- (void)settleMicrophone:(BOOL)allowed {
+  if (!_microphoneRequest) return;
+  _microphoneRequest = nil;
+  CefRefPtr<CefMediaAccessCallback> callback = microphoneCallback_;
+  microphoneCallback_ = nullptr;
+  if (allowed) callback->Continue(CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE);
+  else callback->Cancel();
+  [self.delegate browserDidChangeState:self];
+}
+
+- (NSString *)microphoneSite {
+  return browser_ ? WebSite(browser_->GetMainFrame()->GetURL()) : nil;
+}
+
+- (KanPermission)microphonePermission {
+  NSString *site = self.microphoneSite;
+  if (!site) return KanPermissionAsk;
+  CefString url(site.UTF8String);
+  switch (browser_->GetHost()->GetRequestContext()->GetContentSetting(
+      url, url, CEF_CONTENT_SETTING_TYPE_MEDIASTREAM_MIC)) {
+    case CEF_CONTENT_SETTING_VALUE_ALLOW: return KanPermissionAllow;
+    case CEF_CONTENT_SETTING_VALUE_BLOCK: return KanPermissionBlock;
+    default: return KanPermissionAsk;
+  }
+}
+
+- (void)setMicrophonePermission:(KanPermission)permission forSite:(NSString *)site {
+  BOOL waiting = [_microphoneRequest isEqualToString:site];
+  // Refusing once writes nothing: another tab may just have been allowed.
+  if (browser_ && !(waiting && permission == KanPermissionAsk)) {
+    CefString url(site.UTF8String);
+    browser_->GetHost()->GetRequestContext()->SetContentSetting(
+        url, url, CEF_CONTENT_SETTING_TYPE_MEDIASTREAM_MIC,
+        permission == KanPermissionAllow   ? CEF_CONTENT_SETTING_VALUE_ALLOW
+        : permission == KanPermissionBlock ? CEF_CONTENT_SETTING_VALUE_BLOCK
+                                           : CEF_CONTENT_SETTING_VALUE_DEFAULT);
+  }
+  if (waiting) [self settleMicrophone:permission == KanPermissionAllow];  // tells the delegate
+  else [self.delegate browserDidChangeState:self];
 }
 
 - (void)faviconURLsChanged:(NSArray<NSString *> *)urls {
