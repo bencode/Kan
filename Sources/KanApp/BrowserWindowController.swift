@@ -1256,8 +1256,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, KanBr
   }
 
   private func showMicrophoneBubble() {
-    guard let browser = activeTab?.browser, browser.microphoneRequest == nil,
-          let site = browser.microphoneSite else { return }
+    guard let browser = activeTab?.browser else { return }
+    // Still asking: bring the question back if it is gone.
+    guard browser.microphoneRequest == nil else { return updateMicrophone(browser) }
+    guard let site = browser.microphoneSite else { return }
     microphoneBubble.change(site: site, permission: browser.microphonePermission, relativeTo: address.microphoneIcon)
   }
 
