@@ -11,6 +11,8 @@ Talk to the coding agents herdr runs without leaving the page. Off by default: a
 - **Commands**: a slash lists the few a chat needs, each agent's own; any other goes as typed. One that opens a menu (`/model`) shows it in the composer's place, with the keys it takes. Claude Code's `/model x` would become the default of every session, so `/model` goes alone, to its menu, where S keeps the choice to this one. While a menu is open nothing is sent, as it would answer the menu.
 - **Other sessions** are in the switcher (the name at the top): by folder, the ones waiting on you first, filtered as you type. New session, at its top, starts one: an agent of a kind in a folder, in a new herdr workspace.
 
+Which session a pane runs comes from herdr: from its own integration with the agent (`herdr integration install`), or from Isbell's hook, which reports the id of Claude Code's and Codex's sessions. With neither, the panel shows the terminal.
+
 Claude Code run with another config folder (`CLAUDE_CONFIG_DIR`, as account switchers do) keeps its sessions there; list such folders in Kan's `config.json` and they are looked in after `~/.claude`:
 
 ```json
